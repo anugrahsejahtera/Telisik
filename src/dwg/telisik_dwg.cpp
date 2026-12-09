@@ -7,13 +7,16 @@
 // Pemakaian: telisik-dwg <masuk.dwg|dxf> <keluar.dxf>
 // Kode keluar 0 = berhasil, 1 = gagal. Alasan gagal dan catatan bagian yang
 // tidak ikut terkonversi dicetak ke stderr (catatan diawali "CATATAN: ").
-#include <QCoreApplication>
-#include <QDir>
-#include <QStringList>
+#ifdef _WIN32
+#include <windows.h>
+#include <shellapi.h>
+#endif
 
 #include <cctype>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
+#include <vector>
 #include <map>
 #include <set>
 #include <string>
@@ -30,21 +33,21 @@ struct AksesBlokDimensi : DRW_Dimension {
 };
 } // namespace
 
-bool konversiDwgKeDxf(const QString &jalurDwg, const QString &jalurDxf, QString *pesan)
+// Tanpa Qt agar program ini cukup ditemani runtime MinGW (dipakai juga oleh TELISIK versi Rust).
+// Jalur diteruskan ke libdxfrw dalam halaman kode ANSI, sama seperti QString::toLocal8Bit dulu.
+bool konversiDwgKeDxf(const std::string &masuk, const std::string &keluar, std::string *pesan)
 {
     dx_data data;
     dx_iface io;
-    const QByteArray masuk = QDir::toNativeSeparators(jalurDwg).toLocal8Bit();
-    const QByteArray keluar = QDir::toNativeSeparators(jalurDxf).toLocal8Bit();
-    const bool debug = qEnvironmentVariableIsSet("TELISIK_DEBUG_KONVERSI");
+    const bool debug = std::getenv("TELISIK_DEBUG_KONVERSI") != nullptr;
     // Seperti pembaca C++ lama: bacaan yang gagal di tengah tetap dipakai bila sudah ada isinya.
-    const bool terbaca = io.fileImport(masuk.toStdString(), &data, debug);
+    const bool terbaca = io.fileImport(masuk, &data, debug);
     bool adaIsi = data.mBlock && !data.mBlock->ent.empty();
     for (dx_ifaceBlock *b : data.blocks)
         adaIsi = adaIsi || (b && !b->ent.empty());
     if (!terbaca && !adaIsi) {
         if (pesan)
-            *pesan = QStringLiteral("DWG tidak dapat dibaca untuk dikonversi.");
+            *pesan = "DWG tidak dapat dibaca untuk dikonversi.";
         return false;
     }
     // Di DWG, blok anonim (*U, *E, ...) bisa tersimpan tanpa nomor sehingga namanya
@@ -111,23 +114,22 @@ bool konversiDwgKeDxf(const QString &jalurDwg, const QString &jalurDxf, QString 
 
     // libdxfrw menolak (fail-closed) data yang belum punya penulis DXF. Bila ekspor
     // gagal, buang bagian tersebut bertahap lalu ulangi; catat apa yang dibuang.
-    QStringList dibuang;
+    std::vector<std::string> dibuang;
     if (!terbaca)
-        dibuang << QStringLiteral("sebagian isi DWG (berkas hanya terbaca sebagian)");
+        dibuang.push_back("sebagian isi DWG (berkas hanya terbaca sebagian)");
     auto ekspor = [&] {
         io.entitasDilewati = 0;
-        return io.fileExport(keluar.toStdString(), DRW::AC1024, false, &data, debug);
+        return io.fileExport(keluar, DRW::AC1024, false, &data, debug);
     };
     bool ok = ekspor();
     if (!ok && !data.dynamicBlockObjects.empty()) {
-        dibuang << QStringLiteral("parameter blok dinamis (%1 objek; bentuk blok tetap ada)")
-                       .arg(data.dynamicBlockObjects.size());
+        dibuang.push_back("parameter blok dinamis (" + std::to_string(data.dynamicBlockObjects.size()) + " objek; bentuk blok tetap ada)");
         data.dynamicBlockObjects.clear();
         ok = ekspor();
     }
     if (!ok && (!data.dataStorageSections.empty() || !data.acshHistoryObjects.empty()
                 || !data.evaluationGraphs.empty())) {
-        dibuang << QStringLiteral("riwayat solid 3D (AcDs)");
+        dibuang.push_back("riwayat solid 3D (AcDs)");
         data.dataStorageSections.clear();
         data.acshHistoryObjects.clear();
         data.evaluationGraphs.clear();
@@ -140,45 +142,70 @@ bool konversiDwgKeDxf(const QString &jalurDwg, const QString &jalurDxf, QString 
     };
     if (!ok && (adaXdata(data.lineTypes) || adaXdata(data.layers) || adaXdata(data.dimStyles)
                 || adaXdata(data.VPorts) || adaXdata(data.textStyles) || adaXdata(data.appIds))) {
-        dibuang << QStringLiteral("data tambahan (XDATA) pada tabel lapisan/gaya");
+        dibuang.push_back("data tambahan (XDATA) pada tabel lapisan/gaya");
         auto buang = [](auto &daftar) { for (auto &t : daftar) t.extData.clear(); };
         buang(data.lineTypes); buang(data.layers); buang(data.dimStyles);
         buang(data.VPorts); buang(data.textStyles); buang(data.appIds);
         ok = ekspor();
     }
     if (!ok && !data.rawProxyObjects.empty()) {
-        dibuang << QStringLiteral("objek proksi (%1)").arg(data.rawProxyObjects.size());
+        dibuang.push_back("objek proksi (" + std::to_string(data.rawProxyObjects.size()) + ")");
         data.rawProxyObjects.clear();
         ok = ekspor();
     }
     if (!ok) {
         if (pesan)
-            *pesan = QStringLiteral("Konversi DWG ke DXF gagal ditulis (libdxfrw menolak isi berkas ini).");
+            *pesan = "Konversi DWG ke DXF gagal ditulis (libdxfrw menolak isi berkas ini).";
         return false;
     }
     if (io.entitasDilewati > 0)
-        dibuang << QStringLiteral("%1 objek yang tidak lolos pemeriksaan libdxfrw (mis. solid 3D, arsir rusak)")
-                       .arg(io.entitasDilewati);
-    if (pesan)
-        *pesan = dibuang.isEmpty() ? QString()
-                                   : QStringLiteral("Tidak ikut terkonversi: %1.").arg(dibuang.join(QStringLiteral("; ")));
+        dibuang.push_back(std::to_string(io.entitasDilewati)
+                          + " objek yang tidak lolos pemeriksaan libdxfrw (mis. solid 3D, arsir rusak)");
+    if (pesan) {
+        pesan->clear();
+        for (size_t i = 0; i < dibuang.size(); ++i)
+            *pesan += (i ? "; " : "Tidak ikut terkonversi: ") + dibuang[i];
+        if (!dibuang.empty())
+            *pesan += ".";
+    }
     return true;
+}
+
+// Argumen sebagai teks halaman kode ANSI (jalur untuk libdxfrw), dari baris perintah Unicode.
+static std::vector<std::string> argumen(int argc, char **argv)
+{
+    std::vector<std::string> a;
+#ifdef _WIN32
+    int n = 0;
+    if (LPWSTR *w = CommandLineToArgvW(GetCommandLineW(), &n)) {
+        for (int i = 0; i < n; ++i) {
+            const int panjang = WideCharToMultiByte(CP_ACP, 0, w[i], -1, nullptr, 0, nullptr, nullptr);
+            std::string s(panjang > 0 ? panjang - 1 : 0, '\0');
+            if (panjang > 1)
+                WideCharToMultiByte(CP_ACP, 0, w[i], -1, s.data(), panjang, nullptr, nullptr);
+            a.push_back(s);
+        }
+        LocalFree(w);
+        return a;
+    }
+#endif
+    a.assign(argv, argv + argc);
+    return a;
 }
 
 int main(int argc, char **argv)
 {
-    QCoreApplication app(argc, argv);
-    const QStringList arg = QCoreApplication::arguments();
+    const std::vector<std::string> arg = argumen(argc, argv);
     if (arg.size() != 3) {
         std::fprintf(stderr, "Pemakaian: telisik-dwg <masuk.dwg|dxf> <keluar.dxf>\n");
         return 1;
     }
-    QString pesan;
-    if (!konversiDwgKeDxf(arg.at(1), arg.at(2), &pesan)) {
-        std::fprintf(stderr, "%s\n", pesan.toUtf8().constData());
+    std::string pesan;
+    if (!konversiDwgKeDxf(arg[1], arg[2], &pesan)) {
+        std::fprintf(stderr, "%s\n", pesan.c_str());
         return 1;
     }
-    if (!pesan.isEmpty())
-        std::fprintf(stderr, "CATATAN: %s\n", pesan.toUtf8().constData());
+    if (!pesan.empty())
+        std::fprintf(stderr, "CATATAN: %s\n", pesan.c_str());
     return 0;
 }

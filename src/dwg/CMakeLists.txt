@@ -11,8 +11,6 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     endif()
 endif()
 
-find_package(Qt6 REQUIRED COMPONENTS Core)
-
 # libdxfrw dibangun sebagai pustaka statis tanpa -Werror agar tahan beda kompiler
 set(LIBDXFRW_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/libdxfrw)
 include(${LIBDXFRW_DIR}/libdxfrw_sources.cmake)
@@ -36,6 +34,10 @@ foreach(t dxfrw_telisik dxfrw_konversi)
 endforeach()
 
 add_executable(telisik-dwg telisik_dwg.cpp)
-target_link_libraries(telisik-dwg PRIVATE dxfrw_konversi Qt6::Core)
+target_link_libraries(telisik-dwg PRIVATE dxfrw_konversi)
+if(MINGW)
+    # Runtime MinGW ditautkan statis: telisik-dwg.exe berdiri sendiri tanpa DLL tambahan
+    target_link_options(telisik-dwg PRIVATE -static)
+endif()
 # Diletakkan di samping telisik.exe agar ditemukan saat dipanggil
 set_target_properties(telisik-dwg PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
