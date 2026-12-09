@@ -1,0 +1,26 @@
+build/
+*.user
+
+# Hasil bangun dan paket
+dist/
+*.exe
+*.dll
+*.a
+*.zip
+
+# Berkas sementara dan cadangan
+*.bak
+*~
+*.tmp
+*.log
+
+# Arsip kerja lama, hasil uji, dan gambar konsultan (tidak untuk repo)
+_kirim/
+*.dwg
+*.dxf
+*.pdf
+
+# Rahasia penjual: kunci privat dan catatan pembeli (seharusnya memang di luar folder ini)
+TELISIK_RAHASIA/
+kunci_privat*
+catatan_serial*
