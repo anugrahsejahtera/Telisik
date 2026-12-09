@@ -1,0 +1,92 @@
+diff --git a/src/intern/dwgreader.cpp b/src/intern/dwgreader.cpp
+index 250f417..8e744c4 100644
+--- a/src/intern/dwgreader.cpp
++++ b/src/intern/dwgreader.cpp
+@@ -6129,7 +6129,23 @@ bool dwgReader::readDwgHandles(dwgBuffer *dbuf, std::uint64_t offset,
+       // read data
+       while (buff.getPosition() < pageSize) {
+         std::uint64_t prevPos = buff.getPosition();
+-        const std::uint64_t encodedHandleDelta = buff.getUModularChar();
++        // Some writers use handles wider than 32 bits, so the handle offset
++        // can run past the 5-byte limit of getUModularChar. Read up to 10
++        // bytes here; the handle is truncated to 32 bits below, the same way
++        // the header reads its handle references.
++        std::uint64_t encodedHandleDelta = 0;
++        bool junkHandle = false;
++        for (int i = 0; i < 10; ++i) {
++          const std::uint8_t b = buff.getRawChar8();
++          if (!buff.isGood())
++            break;
++          if (i < 9)
++            encodedHandleDelta |= static_cast<std::uint64_t>(b & 0x7F) << (7 * i);
++          if ((b & 0x80) == 0)
++            break;
++          if (i == 9)
++            junkHandle = true;
++        }
+         const std::int64_t locationDelta = buff.getModularChar();
+         const bool locationOverflow =
+             (locationDelta < 0 &&
+@@ -6139,17 +6155,12 @@ bool dwgReader::readDwgHandles(dwgBuffer *dbuf, std::uint64_t offset,
+              lastLoc >
+                  std::numeric_limits<std::int64_t>::max() - locationDelta);
+         if (!buff.isGood() || buff.getPosition() <= prevPos ||
+-            encodedHandleDelta == 0 ||
+-            encodedHandleDelta > std::numeric_limits<std::uint32_t>::max() ||
+-            lastHandle > std::numeric_limits<std::uint32_t>::max() -
+-                             encodedHandleDelta ||
+-            locationOverflow) {
++            encodedHandleDelta == 0 || junkHandle || locationOverflow) {
+           recordFailure(DwgIntegrityCheckKind::ObjectMapProgress,
+                         startPos + prevPos, true);
+           return false;
+         }
+-        const auto handleDelta = static_cast<std::uint32_t>(encodedHandleDelta);
+-        lastHandle += handleDelta;
++        lastHandle += encodedHandleDelta; // wraps like the 64-bit handle
+         lastLoc += locationDelta;
+         DRW_DBG("object map lastHandle= ");
+         DRW_DBGH(static_cast<std::uint32_t>(lastHandle));
+@@ -6161,7 +6172,7 @@ bool dwgReader::readDwgHandles(dwgBuffer *dbuf, std::uint64_t offset,
+                         startPos + prevPos, true);
+           return false;
+         }
+-        if (lastHandle == 0 || lastLoc < 0 ||
++        if (static_cast<std::uint32_t>(lastHandle) == 0 || lastLoc < 0 ||
+             lastLoc > std::numeric_limits<std::uint32_t>::max() ||
+             (locationLimit != std::numeric_limits<std::uint64_t>::max() &&
+              static_cast<std::uint64_t>(lastLoc) >= locationLimit)) {
+@@ -6251,10 +6262,10 @@ bool dwgReader::readDwgHandles(dwgBuffer *dbuf, std::uint64_t offset,
+       return false;
+     }
+   }
++  // Some writers leave padding or stale bytes after the HANDLES terminator
++  // (the map itself already ended with a valid CRC). Ignore them.
+   if (startPos != maxPos) {
+-    recordFailure(DwgIntegrityCheckKind::ObjectMapProgress, startPos, true,
+-                  maxPos, startPos, true);
+-    return false;
++    DRW_DBG("\nWARNING: bytes after object map terminator ignored\n");
+   }
+   const auto objectMapSize = ObjectMap.size();
+   const auto stagedMapSize = stagedMap.size();
+@@ -6858,7 +6869,8 @@ bool dwgReader::readDwgTables(DRW_Header &hdr, dwgBuffer *dbuf,
+         DRW_DBG("\n");
+         auto sty = std::make_unique<DRW_Dimstyle>();
+         ret2 = parseTableRecord(oc, kDimStyleTable, sty);
+-        ret = ret && ret2;
++        // A broken dimension style is skipped; dimensions fall back to the
++        // default style instead of failing the whole drawing.
+         if (ret2) {
+           insertTableRecord(dimstylemap, std::move(sty), "dimension style",
+                             oc.handle, kDimStyleTable.recordType);
+@@ -6907,7 +6919,8 @@ bool dwgReader::readDwgTables(DRW_Header &hdr, dwgBuffer *dbuf,
+         DRW_DBG("\n");
+         auto vp = std::make_unique<DRW_Vport>();
+         ret2 = parseTableRecord(oc, kVPortTable, vp);
+-        ret = ret && ret2;
++        // A broken viewport only loses a saved view; skip it instead of
++        // failing the whole drawing.
+         if (ret2) {
+           insertTableRecord(vportmap, std::move(vp), "viewport", oc.handle,
+                             kVPortTable.recordType);
