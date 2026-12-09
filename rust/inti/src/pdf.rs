@@ -40,19 +40,10 @@ fn win_ansi(t: &str) -> Vec<u8> {
 /// `batas`: bagian gambar yang dicetak (mis. tampilan layar); None = semua objek yang tampil.
 pub fn buat(g: &Gambar, tampil: impl Fn(usize) -> bool, kertas: Kertas, batas: Option<(Titik, Titik)>) -> Vec<u8> {
     let kotak: Vec<(Titik, Titik)> = g.objek.iter().map(|o| o.bentuk.kotak()).collect();
-    // Batas objek yang tampil
-    let (mut a, mut z) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
-    for (i, (p, q)) in kotak.iter().enumerate() {
-        if tampil(i) && p[0].is_finite() && q[0].is_finite() {
-            a = [a[0].min(p[0]), a[1].min(p[1])];
-            z = [z[0].max(q[0]), z[1].max(q[1])];
-        }
-    }
+    // Batas objek yang tampil, tanpa pencilan
+    let (mut a, mut z) = crate::geometri::batas_utama(&kotak, &tampil).unwrap_or(([0.0, 0.0], [1.0, 1.0]));
     if let Some(b) = batas {
         (a, z) = b;
-    }
-    if !a[0].is_finite() {
-        (a, z) = ([0.0, 0.0], [1.0, 1.0]);
     }
     let (lebar, tinggi) = ((z[0] - a[0]).max(1e-9), (z[1] - a[1]).max(1e-9));
     let (panjang, pendek) = kertas.ukuran();

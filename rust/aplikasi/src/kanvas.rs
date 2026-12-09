@@ -236,14 +236,10 @@ impl Kanvas {
     }
 
     pub fn pas_layar(&mut self, d: &Dimuat, ukuran: Vec2) {
-        let (mut a, mut z) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
-        for (i, (p, q)) in d.kotak.iter().enumerate() {
-            if self.objek_tampil(d, i) && p[0].is_finite() && q[0].is_finite() {
-                a = [a[0].min(p[0]), a[1].min(p[1])];
-                z = [z[0].max(q[0]), z[1].max(q[1])];
-            }
+        // Tanpa pencilan, seperti "Tampilkan Semua" versi C++
+        if let Some((a, z)) = inti::geometri::batas_utama(&d.kotak, |i| self.objek_tampil(d, i)) {
+            self.pas_kotak(a, z, ukuran);
         }
-        self.pas_kotak(a, z, ukuran);
     }
 
     fn pas_kotak(&mut self, a: Titik, z: Titik, ukuran: Vec2) {

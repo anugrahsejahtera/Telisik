@@ -352,6 +352,38 @@ pub fn busur_tiga_titik(a: Titik, b: Titik, c: Titik) -> Option<(Titik, f64, f64
     Some((p, r, awal, akhir))
 }
 
+/// Batas objek terpilih tanpa pencilan, seperti "Tampilkan Semua" versi C++: pusat kotak di luar
+/// persentil 1–99 (dilebarkan 25%) diabaikan. Untuk kurang dari 50 objek, batas biasa.
+pub fn batas_utama(kotak: &[(Titik, Titik)], pilih: impl Fn(usize) -> bool) -> Option<(Titik, Titik)> {
+    let ok: Vec<&(Titik, Titik)> = kotak.iter().enumerate().filter(|(i, k)| pilih(*i) && k.0[0].is_finite() && k.1[0].is_finite()).map(|(_, k)| k).collect();
+    if ok.is_empty() {
+        return None;
+    }
+    let gabung = |it: &mut dyn Iterator<Item = &&(Titik, Titik)>| {
+        it.fold(None, |b: Option<(Titik, Titik)>, k| {
+            Some(match b {
+                None => (k.0, k.1),
+                Some((a, z)) => ([a[0].min(k.0[0]), a[1].min(k.0[1])], [z[0].max(k.1[0]), z[1].max(k.1[1])]),
+            })
+        })
+    };
+    if ok.len() < 50 {
+        return gabung(&mut ok.iter());
+    }
+    let pusat = |k: &(Titik, Titik)| [(k.0[0] + k.1[0]) / 2.0, (k.0[1] + k.1[1]) / 2.0];
+    let persentil = |sumbu: usize, p: f64| {
+        let mut v: Vec<f64> = ok.iter().map(|k| pusat(k)[sumbu]).collect();
+        let i = (p * (v.len() - 1) as f64) as usize;
+        *v.select_nth_unstable_by(i, f64::total_cmp).1
+    };
+    let (x0, x1, y0, y1) = (persentil(0, 0.01), persentil(0, 0.99), persentil(1, 0.01), persentil(1, 0.99));
+    let (mx, my) = ((x1 - x0) * 0.25 + 1e-9, (y1 - y0) * 0.25 + 1e-9);
+    gabung(&mut ok.iter().filter(|k| {
+        let c = pusat(k);
+        c[0] >= x0 - mx && c[0] <= x1 + mx && c[1] >= y0 - my && c[1] <= y1 + my
+    }))
+}
+
 #[cfg(test)]
 mod uji {
     use super::*;

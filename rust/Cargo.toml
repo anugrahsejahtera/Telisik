@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["inti", "cek", "aplikasi"]
+members = ["inti", "cek", "aplikasi", "mcp"]
 
 [workspace.package]
 version = "0.4.0"

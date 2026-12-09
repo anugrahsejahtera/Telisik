@@ -95,6 +95,8 @@ pub struct Gambar {
     pub sumber: Vec<u8>,
     /// $INSUNITS (0 = tanpa satuan, 4 = mm, 5 = cm, 6 = m).
     pub satuan: i32,
+    /// Jumlah sisipan (INSERT tingkat atas di ruang model) per nama blok.
+    pub sisipan: HashMap<String, usize>,
 }
 
 impl Gambar {
@@ -260,6 +262,9 @@ fn baca_dxf(jalur: &Path) -> Result<Gambar, String> {
             p.g.ruang_kertas += 1;
         } else {
             p.g.entitas += 1;
+            if let EntityType::Insert(i) = &e.specific {
+                *p.g.sisipan.entry(i.name.clone()).or_default() += 1;
+            }
             p.entitas(e, &Ubah::SATUAN, None, 0);
         }
         let objek = mulai..p.g.objek.len();
