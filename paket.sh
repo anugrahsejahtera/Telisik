@@ -45,6 +45,21 @@ for wajib in libgcc_s_seh-1.dll libstdc++-6.dll libwinpthread-1.dll Qt6Core.dll 
     [ -e "$D/$wajib" ] || { echo "GAGAL: $wajib tidak ada di paket"; exit 1; }
 done
 
+echo "== Lisensi"
+L=$D/lisensi
+mkdir -p "$L/pihak-ketiga"
+cp LISENSI.txt PIHAK-KETIGA.txt "$D"/
+cp third_party/libdxfrw/COPYING "$L/GPL-2.0.txt"
+cp /ucrt64/share/licenses/qt6-base/LGPL-3.0-only.txt "$L/LGPL-3.0.txt"
+cp /ucrt64/share/licenses/qt6-base/GPL-3.0-only.txt "$L/GPL-3.0.txt"
+cp third_party/monocypher/LICENCE.md "$L/Monocypher-LICENCE.md"
+# Teks lisensi tiap paket MSYS2 yang DLL-nya ikut dikemas
+for dll in $(find "$D" -name '*.dll' -printf '%f\n'); do
+    pkg=$(pacman -Qqo "/ucrt64/bin/$dll" 2>/dev/null || pacman -Qqo "$(find /ucrt64/share/qt6/plugins -name "$dll" | head -1)" 2>/dev/null || true)
+    pkg=${pkg#mingw-w64-ucrt-x86_64-}
+    [ -n "$pkg" ] && [ -d "/ucrt64/share/licenses/$pkg" ] && cp -r "/ucrt64/share/licenses/$pkg" "$L/pihak-ketiga/"
+done
+
 echo "== ZIP"
 ( cd dist && /c/Windows/System32/tar.exe -a -cf "TELISIK-$VERSI.zip" "TELISIK-$VERSI" )
 echo "SELESAI: $D ($(du -sh "$D" | cut -f1)), $D.zip ($(du -sh "$D.zip" | cut -f1))"

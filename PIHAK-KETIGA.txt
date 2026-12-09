@@ -1,0 +1,31 @@
+PUSTAKA PIHAK KETIGA DALAM TELISIK
+==================================
+
+libdxfrw — pembaca dan penulis DWG/DXF
+  Lisensi : GNU GPL versi 2 (lisensi/GPL-2.0.txt)
+  Sumber  : https://github.com/LibreCAD/libdxfrw, commit d68fb1e
+            ditambah patch di folder patches/ repo TELISIK
+            (libdxfrw-dimensi-salin-handle.patch: menyalin handle gaya dan blok
+            saat objek dimensi disalin).
+  Ditautkan statis ke telisik.exe, telisik-mcp.exe, telisik-cek.exe,
+  dan telisik-uji-sunting.exe.
+
+Qt 6 (Core, Gui, Widgets, PrintSupport, Svg, serta plugin platform)
+  Lisensi : GNU LGPL versi 3 (lisensi/LGPL-3.0.txt, lisensi/GPL-3.0.txt)
+  Sumber  : https://download.qt.io/official_releases/qt/
+            Dipakai sebagai DLL apa adanya dari paket MSYS2 (UCRT64), tanpa
+            perubahan; DLL dapat diganti pemakai dengan versi Qt lain yang cocok.
+
+Monocypher — tanda tangan EdDSA untuk serial
+  Lisensi : BSD 2-Clause atau CC0 (lisensi/Monocypher-LICENCE.md)
+  Sumber  : https://monocypher.org/
+
+Runtime MinGW-w64/GCC (libgcc, libstdc++, libwinpthread)
+  Lisensi : GPL v3 dengan GCC Runtime Library Exception; winpthreads MIT/BSD.
+
+Pustaka pendukung Qt dari MSYS2 (ICU, FreeType, HarfBuzz, GLib, zlib, libpng,
+libjpeg-turbo, PCRE2, Brotli, Zstandard, bzip2, double-conversion, md4c,
+graphite2, libb2, libiconv, gettext/libintl)
+  Teks lisensi masing-masing disalin otomatis ke lisensi/pihak-ketiga/<paket>/
+  saat paket dibangun (paket.sh). ICU berlisensi Unicode-3.0; teksnya ada di
+  lisensi/pihak-ketiga/qt6-base/Unicode-3.0.txt.

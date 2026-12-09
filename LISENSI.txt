@@ -1,0 +1,28 @@
+TELISIK — penampil, pengukur, dan penyunting gambar DWG/DXF
+Hak cipta (c) 2026 Anugrah Sejahtera. Seluruh hak dilindungi.
+
+STATUS LISENSI VERSI INI — HARAP DIBACA
+---------------------------------------
+Versi ini masih memuat pustaka libdxfrw yang berlisensi GNU GPL versi 2
+(lihat lisensi/GPL-2.0.txt). Karena libdxfrw ditautkan langsung ke telisik.exe
+dan telisik-mcp.exe, siapa pun yang MENYEBARKAN salinan program ini wajib
+mematuhi GPL v2, termasuk menyertakan atau menawarkan kode sumber lengkapnya.
+
+Oleh karena itu paket ini ditujukan untuk PEMAKAIAN SENDIRI oleh pemegang hak
+cipta, dan belum untuk dijual atau disebarkan dengan sistem serial tertutup.
+Versi yang dapat dijual akan memisahkan pembacaan DWG ke program tersendiri
+(rencana Fase P), sehingga telisik.exe tidak lagi memuat kode GPL.
+
+Bila Anda menerima salinan program ini dari pihak lain, Anda berhak meminta kode
+sumber lengkapnya sesuai GPL v2 kepada Anugrah Sejahtera.
+
+PIHAK KETIGA
+------------
+Daftar pustaka pihak ketiga beserta lisensinya ada di PIHAK-KETIGA.txt dan
+folder lisensi/.
+
+TANPA JAMINAN
+-------------
+Program ini disediakan "sebagaimana adanya", tanpa jaminan apa pun, baik
+tersurat maupun tersirat. Pemakai bertanggung jawab memeriksa hasil ukur dan
+suntingan sebelum dipakai untuk keperluan teknis atau kontrak.
