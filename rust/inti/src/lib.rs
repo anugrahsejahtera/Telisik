@@ -5,6 +5,9 @@ pub mod geometri;
 pub mod sunting;
 pub mod tambal;
 pub mod lisensi;
+pub mod pdf;
+pub mod satuan;
+pub mod setelan;
 pub mod warna;
 
 pub use gambar::{baca, Bentuk, Gambar, Lapisan, Objek, Titik};

@@ -192,6 +192,29 @@ fn versi_dwg(kepala: &[u8; 6]) -> &'static str {
     }
 }
 
+/// Teks DXF tanpa isi TABLE bernama `nama` (TABLE..ENDTAB tetap ada, kosong).
+fn buang_tabel(teks: &str, nama: &str) -> Option<String> {
+    let baris: Vec<&str> = teks.lines().collect();
+    let mut keluar = Vec::with_capacity(baris.len());
+    let (mut i, mut ketemu) = (0, false);
+    while i + 1 < baris.len() {
+        let (k, v) = (baris[i].trim(), baris[i + 1].trim());
+        if k == "0" && v == "TABLE" && baris.get(i + 3).map(|x| x.trim()) == Some(nama) {
+            keluar.extend_from_slice(&baris[i..i + 4]);
+            i += 4;
+            while i + 1 < baris.len() && !(baris[i].trim() == "0" && baris[i + 1].trim() == "ENDTAB") {
+                i += 2;
+            }
+            ketemu = true;
+            continue;
+        }
+        keluar.push(baris[i]);
+        keluar.push(baris[i + 1]);
+        i += 2;
+    }
+    ketemu.then(|| keluar.join("\n"))
+}
+
 fn baca_dxf(jalur: &Path) -> Result<Gambar, String> {
     let d = match Drawing::load_file(jalur) {
         // Satu teks bukan UTF-8 sah (libdxfrw kadang menulis bita mentah) membuat crate
@@ -202,6 +225,16 @@ fn baca_dxf(jalur: &Path) -> Result<Gambar, String> {
             let bita = std::fs::read(jalur).map_err(|e| format!("DXF tidak dapat dibaca: {e}"))?;
             let teks = String::from_utf8_lossy(&bita).into_owned();
             Drawing::load_with_encoding(&mut teks.as_bytes(), encoding_rs::UTF_8)
+        }
+        // DIMSTYLE R12 memakai kode 5 untuk nama blok panah, sedangkan crate membacanya
+        // sebagai handle; tabel DIMSTYLE dibuang (tidak dipakai untuk tampilan) lalu dimuat ulang.
+        Err(e @ dxf::DxfError::ParseError(_)) => {
+            let bita = std::fs::read(jalur).map_err(|e| format!("DXF tidak dapat dibaca: {e}"))?;
+            let teks = String::from_utf8_lossy(&bita);
+            match buang_tabel(&teks, "DIMSTYLE") {
+                Some(t) => Drawing::load_with_encoding(&mut t.as_bytes(), encoding_rs::UTF_8),
+                None => Err(e),
+            }
         }
         hasil => hasil,
     }
