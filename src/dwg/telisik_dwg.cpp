@@ -35,7 +35,12 @@ bool konversiDwgKeDxf(const QString &jalurDwg, const QString &jalurDxf, QString 
     const QByteArray masuk = QDir::toNativeSeparators(jalurDwg).toLocal8Bit();
     const QByteArray keluar = QDir::toNativeSeparators(jalurDxf).toLocal8Bit();
     const bool debug = qEnvironmentVariableIsSet("TELISIK_DEBUG_KONVERSI");
-    if (!io.fileImport(masuk.toStdString(), &data, debug)) {
+    // Seperti pembaca C++ lama: bacaan yang gagal di tengah tetap dipakai bila sudah ada isinya.
+    const bool terbaca = io.fileImport(masuk.toStdString(), &data, debug);
+    bool adaIsi = data.mBlock && !data.mBlock->ent.empty();
+    for (dx_ifaceBlock *b : data.blocks)
+        adaIsi = adaIsi || (b && !b->ent.empty());
+    if (!terbaca && !adaIsi) {
         if (pesan)
             *pesan = QStringLiteral("DWG tidak dapat dibaca untuk dikonversi.");
         return false;
@@ -102,7 +107,12 @@ bool konversiDwgKeDxf(const QString &jalurDwg, const QString &jalurDxf, QString 
     // libdxfrw menolak (fail-closed) data yang belum punya penulis DXF. Bila ekspor
     // gagal, buang bagian tersebut bertahap lalu ulangi; catat apa yang dibuang.
     QStringList dibuang;
-    auto ekspor = [&] { return io.fileExport(keluar.toStdString(), DRW::AC1024, false, &data, debug); };
+    if (!terbaca)
+        dibuang << QStringLiteral("sebagian isi DWG (berkas hanya terbaca sebagian)");
+    auto ekspor = [&] {
+        io.entitasDilewati = 0;
+        return io.fileExport(keluar.toStdString(), DRW::AC1024, false, &data, debug);
+    };
     bool ok = ekspor();
     if (!ok && !data.dynamicBlockObjects.empty()) {
         dibuang << QStringLiteral("parameter blok dinamis (%1 objek; bentuk blok tetap ada)")
@@ -129,6 +139,9 @@ bool konversiDwgKeDxf(const QString &jalurDwg, const QString &jalurDxf, QString 
             *pesan = QStringLiteral("Konversi DWG ke DXF gagal ditulis (libdxfrw menolak isi berkas ini).");
         return false;
     }
+    if (io.entitasDilewati > 0)
+        dibuang << QStringLiteral("%1 objek yang tidak lolos pemeriksaan libdxfrw (mis. solid 3D, arsir rusak)")
+                       .arg(io.entitasDilewati);
     if (pesan)
         *pesan = dibuang.isEmpty() ? QString()
                                    : QStringLiteral("Tidak ikut terkonversi: %1.").arg(dibuang.join(QStringLiteral("; ")));

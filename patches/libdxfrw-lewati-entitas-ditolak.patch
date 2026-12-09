@@ -1,0 +1,72 @@
+diff --git a/dwg2dxf/dx_iface.cpp b/dwg2dxf/dx_iface.cpp
+index a38358a..1b5ba43 100644
+--- a/dwg2dxf/dx_iface.cpp
++++ b/dwg2dxf/dx_iface.cpp
+@@ -2097,7 +2097,16 @@ bool dx_iface::fileExport(const std::string& file, DRW::Version v, bool binary,
+     return success;
+ }
+ 
++// TELISIK: satu entitas yang ditolak validator (sebelum menulis apa pun) dilewati,
++// bukan menggagalkan seluruh berkas.
+ void dx_iface::writeEntity(DRW_Entity* e){
++    const std::streampos sebelum = dxfW->posisiTulis();
++    writeEntityInti(e);
++    if (dxfW->maafkanEntitas(sebelum))
++        ++entitasDilewati;
++}
++
++void dx_iface::writeEntityInti(DRW_Entity* e){
+     switch (e->eType) {
+     case DRW::POINT:
+         dxfW->writePoint(static_cast<DRW_Point*>(e));
+diff --git a/dwg2dxf/dx_iface.h b/dwg2dxf/dx_iface.h
+index 2057457..b472f14 100644
+--- a/dwg2dxf/dx_iface.h
++++ b/dwg2dxf/dx_iface.h
+@@ -28,6 +28,8 @@ public:
+     bool fileImport(const std::string& fileI, dx_data *fData, bool debug);
+     bool fileExport(const std::string& file, DRW::Version v, bool binary, dx_data *fData, bool debug);
+     void writeEntity(DRW_Entity* e);
++    void writeEntityInti(DRW_Entity* e);
++    int entitasDilewati {0}; // TELISIK
+ 
+ //reimplement virtual DRW_Interface functions
+ 
+diff --git a/src/libdxfrw.cpp b/src/libdxfrw.cpp
+index 043a884..cd169fe 100644
+--- a/src/libdxfrw.cpp
++++ b/src/libdxfrw.cpp
+@@ -2351,6 +2351,18 @@ bool dxfRW::preflightDxfClasses() {
+     return true;
+ }
+ 
++std::streampos dxfRW::posisiTulis() {
++    return (m_writeError || !writer || !writer->stream()) ? std::streampos(-1) : writer->stream()->tellp();
++}
++
++bool dxfRW::maafkanEntitas(std::streampos sebelum) {
++    if (!m_writeError || sebelum == std::streampos(-1) || !writer || writer->hasWriteError()
++        || !writer->stream() || writer->stream()->tellp() != sebelum)
++        return false;
++    m_writeError = false;
++    return true;
++}
++
+ bool dxfRW::rejectUnsupportedDxfWrite() noexcept {
+     m_writeError = true;
+     return false;
+diff --git a/src/libdxfrw.h b/src/libdxfrw.h
+index 132e842..121d42e 100644
+--- a/src/libdxfrw.h
++++ b/src/libdxfrw.h
+@@ -149,6 +149,10 @@ public:
+     void setBinary(bool b) {binFile = b;}
+ 
+     [[nodiscard]] bool write(DRW_Interface *interface_, DRW::Version ver, bool bin);
++    // TELISIK: posisi tulis sebelum satu entitas; -1 bila sudah ada galat.
++    std::streampos posisiTulis();
++    // TELISIK: batalkan galat entitas yang ditolak sebelum menulis satu bita pun.
++    bool maafkanEntitas(std::streampos sebelum);
+     bool writeLineType(DRW_LType *ent);
+     bool writeDictionary(DRW_Dictionary *ent);
+     bool writeXRecord(DRW_XRecord *ent);

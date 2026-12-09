@@ -1,0 +1,15 @@
+diff --git a/src/libdxfrw.cpp b/src/libdxfrw.cpp
+index 043a884..05dc744 100644
+--- a/src/libdxfrw.cpp
++++ b/src/libdxfrw.cpp
+@@ -2078,8 +2078,9 @@ bool dxfRW::write(DRW_Interface *interface_, DRW::Version ver, bool bin) try {
+     version = ver;
+     binFile = bin;
+     iface = interface_;
++    // TELISIK: selalu biner; mode teks di Windows membuat tambal-mundur $HANDSEED meleset dan merusak header
+     DwgDxfOutputTransaction output(
+-        fileName, binFile ? std::ios::binary : std::ios::openmode(0));
++        fileName, std::ios::binary);
+     if (!output.open()) {
+         m_writeError = true;
+         return setError(DRW::BAD_OPEN);
