@@ -5,7 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 # Git for Windows membaca setelan (nama, email) dari profil Windows, bukan HOME milik MSYS2
-export HOME=$(cygpath -u "$USERPROFILE")
+export HOME=$(cygpath -F 40)   # 40 = CSIDL_PROFILE, folder profil Windows
 
 REPO=anugrahsejahtera/Telisik
 AKUN=anugrahsejahtera
