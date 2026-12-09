@@ -66,7 +66,8 @@ struct HasilTambal {
 HasilTambal tambalDxf(const QByteArray &asli, const std::vector<SuntinganEntitas> &suntingan,
                       bool pakaiHandle, QByteArray *keluar);
 
-// Mengonversi DWG ke DXF (AutoCAD 2010) memakai libdxfrw. Mengembalikan false bila gagal.
+// Mengonversi DWG (atau DXF biner) ke DXF AutoCAD 2010 lewat program terpisah
+// telisik-dwg.exe. *pesan berisi alasan gagal atau catatan bagian yang tidak ikut.
 bool konversiDwgKeDxf(const QString &jalurDwg, const QString &jalurDxf, QString *pesan);
 
 // Menulis berkas secara aman (berkas sementara lalu ganti nama). Bila buatCadangan

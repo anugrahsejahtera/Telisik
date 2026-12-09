@@ -13,34 +13,11 @@ endif()
 find_package(Qt6 REQUIRED COMPONENTS Widgets Concurrent PrintSupport)
 
 # ---------------------------------------------------------------
-# libdxfrw (pembaca DWG/DXF, lisensi GPL) — disematkan di third_party
-# Dibangun sebagai pustaka statis tanpa -Werror agar tahan beda kompiler.
+# telisik-dwg — program terpisah pengubah DWG ke DXF (libdxfrw, lisensi GPL).
+# Hanya program ini yang menautkan libdxfrw; telisik.exe dkk. memanggilnya
+# sebagai proses lain dan membaca DXF hasilnya.
 # ---------------------------------------------------------------
-set(LIBDXFRW_DIR ${CMAKE_SOURCE_DIR}/third_party/libdxfrw)
-include(${LIBDXFRW_DIR}/libdxfrw_sources.cmake)
-add_library(dxfrw_telisik STATIC ${LIBDXFRW_SOURCES})
-target_include_directories(dxfrw_telisik PUBLIC ${LIBDXFRW_DIR}/src)
-if(MSVC)
-    target_compile_options(dxfrw_telisik PRIVATE /W0 /bigobj)
-else()
-    target_compile_options(dxfrw_telisik PRIVATE -w)
-    if(MINGW)
-        target_compile_options(dxfrw_telisik PRIVATE -Wa,-mbig-obj)
-    endif()
-endif()
-
-# Konverter DWG→DXF dari contoh libdxfrw (dwg2dxf) untuk "Simpan Sebagai DXF"
-add_library(dxfrw_konversi STATIC ${LIBDXFRW_DIR}/dwg2dxf/dx_iface.cpp)
-target_include_directories(dxfrw_konversi PUBLIC ${LIBDXFRW_DIR}/src ${LIBDXFRW_DIR}/dwg2dxf)
-target_link_libraries(dxfrw_konversi PUBLIC dxfrw_telisik)
-if(MSVC)
-    target_compile_options(dxfrw_konversi PRIVATE /W0 /bigobj)
-else()
-    target_compile_options(dxfrw_konversi PRIVATE -w)
-    if(MINGW)
-        target_compile_options(dxfrw_konversi PRIVATE -Wa,-mbig-obj)
-    endif()
-endif()
+add_subdirectory(src/dwg)
 
 find_package(Qt6 REQUIRED COMPONENTS Gui)
 
@@ -58,8 +35,10 @@ add_library(telisik_inti STATIC
     src/warna_aci.cpp
     src/dokumen.h
     src/dokumen.cpp
-    src/pembaca_drw.h
-    src/pembaca_drw.cpp
+    src/dxf_baca.h
+    src/dxf_baca.cpp
+    src/pembaca_dxf.h
+    src/pembaca_dxf.cpp
     src/penyusun_adegan.h
     src/penyusun_adegan.cpp
     src/indeks_objek.h
@@ -77,7 +56,9 @@ add_library(telisik_inti STATIC
     src/lisensi_kunci_publik.h
 )
 target_include_directories(telisik_inti PUBLIC ${CMAKE_SOURCE_DIR}/src)
-target_link_libraries(telisik_inti PUBLIC Qt6::Gui dxfrw_telisik dxfrw_konversi monocypher)
+target_link_libraries(telisik_inti PUBLIC Qt6::Gui monocypher)
+# Bukan tautan: hanya memastikan telisik-dwg.exe ikut dibangun bersama program pemakai inti
+add_dependencies(telisik_inti telisik-dwg)
 
 # ---------------------------------------------------------------
 # Aplikasi

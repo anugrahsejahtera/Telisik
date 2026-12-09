@@ -2,7 +2,9 @@
 
 #include <QDir>
 #include <QFile>
+#include <QCoreApplication>
 #include <QFileInfo>
+#include <QProcess>
 #include <QSaveFile>
 
 #include <algorithm>
@@ -10,8 +12,13 @@
 #include <map>
 #include <set>
 
-#include "dx_data.h"
-#include "dx_iface.h"
+#ifdef Q_OS_WIN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 
 namespace {
 
@@ -823,87 +830,47 @@ HasilTambal tambalDxf(const QByteArray &asli, const std::vector<SuntinganEntitas
     return h;
 }
 
-namespace {
-// Membaca handle blok dimensi (anggota terlindung) tanpa mengubah libdxfrw
-struct AksesBlokDimensi : DRW_Dimension {
-    static std::uint32_t handle(const DRW_Dimension *d) { return (d->*(&AksesBlokDimensi::blockH)).ref; }
-};
-} // namespace
-
+// DWG dibaca oleh program terpisah telisik-dwg.exe (GPL, memakai libdxfrw) yang
+// terletak di folder yang sama dengan program ini. TELISIK hanya membaca DXF hasilnya.
 bool konversiDwgKeDxf(const QString &jalurDwg, const QString &jalurDxf, QString *pesan)
 {
-    dx_data data;
-    dx_iface io;
-    const QByteArray masuk = QDir::toNativeSeparators(jalurDwg).toLocal8Bit();
-    const QByteArray keluar = QDir::toNativeSeparators(jalurDxf).toLocal8Bit();
-    const bool debug = qEnvironmentVariableIsSet("TELISIK_DEBUG_KONVERSI");
-    if (!io.fileImport(masuk.toStdString(), &data, debug)) {
+    const QString folder = QCoreApplication::instance() ? QCoreApplication::applicationDirPath()
+                                                        : QDir::currentPath();
+    const QString program = QDir(folder).filePath(QStringLiteral("telisik-dwg.exe"));
+    if (!QFileInfo::exists(program)) {
         if (pesan)
-            *pesan = QStringLiteral("DWG tidak dapat dibaca untuk dikonversi.");
+            *pesan = QStringLiteral("Pembuka DWG (telisik-dwg.exe) tidak ditemukan di folder TELISIK.");
         return false;
     }
-    // Dimensi DWG merujuk bloknya lewat handle; pastikan nama blok (*D..) ikut
-    // tertulis (kode 2) agar tampilan dimensi tidak hilang di DXF hasil.
-    {
-        std::map<std::uint32_t, std::string> namaPerHandle;
-        for (dx_ifaceBlock *b : data.blocks) {
-            if (!b)
-                continue;
-            if (b->parentHandle != DRW::NoHandle)
-                namaPerHandle[b->parentHandle] = b->name;
-            if (b->handle != DRW::NoHandle)
-                namaPerHandle[b->handle] = b->name;
-        }
-        auto perbaiki = [&](std::list<DRW_Entity *> &daftar) {
-            for (DRW_Entity *e : daftar) {
-                auto *dim = dynamic_cast<DRW_Dimension *>(e);
-                if (!dim || !dim->getName().empty())
-                    continue;
-                auto it = namaPerHandle.find(AksesBlokDimensi::handle(dim));
-                if (it != namaPerHandle.end() && !it->second.empty())
-                    dim->setName(it->second);
-            }
-        };
-        if (data.mBlock)
-            perbaiki(data.mBlock->ent);
-        for (dx_ifaceBlock *b : data.blocks)
-            if (b)
-                perbaiki(b->ent);
-    }
-
-    // libdxfrw menolak (fail-closed) data yang belum punya penulis DXF. Bila ekspor
-    // gagal, buang bagian tersebut bertahap lalu ulangi; catat apa yang dibuang.
-    QStringList dibuang;
-    auto ekspor = [&] { return io.fileExport(keluar.toStdString(), DRW::AC1024, false, &data, debug); };
-    bool ok = ekspor();
-    if (!ok && !data.dynamicBlockObjects.empty()) {
-        dibuang << QStringLiteral("parameter blok dinamis (%1 objek; bentuk blok tetap ada)")
-                       .arg(data.dynamicBlockObjects.size());
-        data.dynamicBlockObjects.clear();
-        ok = ekspor();
-    }
-    if (!ok && (!data.dataStorageSections.empty() || !data.acshHistoryObjects.empty()
-                || !data.evaluationGraphs.empty())) {
-        dibuang << QStringLiteral("riwayat solid 3D (AcDs)");
-        data.dataStorageSections.clear();
-        data.acshHistoryObjects.clear();
-        data.evaluationGraphs.clear();
-        data.acdsHistoryDwgFrames.clear();
-        ok = ekspor();
-    }
-    if (!ok && !data.rawProxyObjects.empty()) {
-        dibuang << QStringLiteral("objek proksi (%1)").arg(data.rawProxyObjects.size());
-        data.rawProxyObjects.clear();
-        ok = ekspor();
-    }
-    if (!ok) {
+    QProcess proses;
+    proses.setStandardOutputFile(QProcess::nullDevice());
+#ifdef Q_OS_WIN
+    // Tanpa jendela konsol yang berkedip saat dipanggil dari aplikasi GUI
+    proses.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments *a) {
+        a->flags |= CREATE_NO_WINDOW;
+    });
+#endif
+    proses.start(program, {QDir::toNativeSeparators(jalurDwg), QDir::toNativeSeparators(jalurDxf)});
+    const bool selesai = proses.waitForStarted(10000) && proses.waitForFinished(5 * 60 * 1000);
+    if (!selesai)
+        proses.kill();
+    const QString keluaran = QString::fromUtf8(proses.readAllStandardError()).trimmed();
+    if (!selesai || proses.exitStatus() != QProcess::NormalExit || proses.exitCode() != 0
+        || !QFileInfo::exists(jalurDxf)) {
         if (pesan)
-            *pesan = QStringLiteral("Konversi DWG ke DXF gagal ditulis (libdxfrw menolak isi berkas ini).");
+            *pesan = !selesai ? QStringLiteral("Pembuka DWG tidak selesai dalam 5 menit.")
+                     : keluaran.isEmpty() ? QStringLiteral("DWG tidak dapat dibaca untuk dikonversi.")
+                                          : keluaran;
         return false;
     }
-    if (pesan)
-        *pesan = dibuang.isEmpty() ? QString()
-                                   : QStringLiteral("Tidak ikut terkonversi: %1.").arg(dibuang.join(QStringLiteral("; ")));
+    if (pesan) {
+        // Hanya baris "CATATAN: ..." yang diteruskan ke pengguna
+        QStringList catatan;
+        for (const QString &b : keluaran.split(QLatin1Char('\n')))
+            if (b.startsWith(QStringLiteral("CATATAN: ")))
+                catatan << b.mid(9).trimmed();
+        *pesan = catatan.join(QLatin1Char(' '));
+    }
     return true;
 }
 
