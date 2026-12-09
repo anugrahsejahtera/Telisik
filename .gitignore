@@ -27,3 +27,6 @@ catatan_serial*
 
 # Hasil bangun Rust
 target/
+
+# Status gh (device-id) bila HOME menunjuk ke repo
+.local/
