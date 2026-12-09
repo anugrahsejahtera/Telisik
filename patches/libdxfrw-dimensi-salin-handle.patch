@@ -1,0 +1,13 @@
+diff --git a/src/drw_entities.h b/src/drw_entities.h
+index 29bda5a..40d4dd9 100644
+--- a/src/drw_entities.h
++++ b/src/drw_entities.h
+@@ -4126,6 +4126,8 @@ public:
+         altZero = d.altZero;
+         altTolZero = d.altTolZero;
+         textMove = d.textMove;
++        dimStyleH = d.dimStyleH;
++        blockH = d.blockH;
+         copyExtDataFrom(d);
+     }
+     DRW_Dimension& operator=(const DRW_Dimension&) = default;
