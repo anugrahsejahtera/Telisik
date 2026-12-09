@@ -48,10 +48,12 @@ publik (`src/lisensi_kunci_publik.h`). Kunci privat disimpan di luar repo:
 | 1, M, R, E1 | Selesai |
 | E2 (alat gambar), E3 (ubah) | Ada di kode, lolos `telisik-uji-e23` |
 | Serial | Ada |
-| P (pengurai DXF sendiri, DWG lewat `telisik-dwg.exe` terpisah) | **Belum dikerjakan** |
+| P (pengurai DXF sendiri, DWG lewat `telisik-dwg.exe` terpisah) | Selesai |
 
 ## Lisensi — penting
 
-`telisik.exe` saat ini masih menautkan libdxfrw (GPL v2) secara statis. Selama Fase P belum
-selesai, hasil bangun hanya untuk **pemakaian sendiri**, belum boleh dijual tertutup.
-Pihak ketiga: libdxfrw (GPL v2), Monocypher (BSD-2/CC0), Qt 6 (LGPL v3).
+DXF dibaca pengurai sendiri (`src/dxf_baca.*`, `src/pembaca_dxf.*`); `telisik.exe`,
+`telisik-mcp.exe`, dan `telisik-cek.exe` tidak memuat libdxfrw (`paket.sh` memeriksanya dengan `nm`).
+DWG dibuka `telisik-dwg.exe` (`src/dwg/`), program terpisah berlisensi GPL v2 yang memakai libdxfrw
+dan dipanggil sebagai proses lain; sumber lengkapnya ikut dikemas di `sumber/telisik-dwg-sumber.zip`.
+Pihak ketiga: libdxfrw (GPL v2, hanya di telisik-dwg.exe), Monocypher (BSD-2/CC0), Qt 6 (LGPL v3).

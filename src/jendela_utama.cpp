@@ -1392,10 +1392,10 @@ void JendelaUtama::tampilkanTentang()
         QStringLiteral("<h3>TELISIK %1</h3>"
                        "<p>Penampil dan pengukur gambar DWG/DXF.</p>"
                        "<p>Status: <b>%3</b><br>Nomor Mesin: <code>%4</code></p>"
-                       "<p>Pembaca berkas: libdxfrw (lisensi GPL v2). Tanda tangan serial: Monocypher (BSD-2/CC0).<br>"
+                       "<p>Pembaca DXF: buatan TELISIK. Tanda tangan serial: Monocypher (BSD-2/CC0).<br>"
                        "Antarmuka: Qt %2 (LGPL).</p>"
-                       "<p>TELISIK memakai pustaka berlisensi GPL; kode sumber TELISIK tersedia bagi pemegang "
-                       "salinan sesuai ketentuan GPL — hubungi penjual.</p>")
+                       "<p>Pembuka DWG: telisik-dwg.exe, program terpisah yang memakai libdxfrw "
+                       "(lisensi GPL v2); kode sumbernya ada di folder <code>sumber</code>.</p>")
             .arg(QStringLiteral(TELISIK_VERSI), QString::fromLatin1(qVersion()),
                  lisensi::aktif() ? QStringLiteral("Berlisensi (seumur hidup)")
                                   : QStringLiteral("Versi gratis — lihat & ukur"),

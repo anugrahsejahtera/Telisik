@@ -1,11 +1,10 @@
 #include "dokumen.h"
-#include "pembaca_drw.h"
-
-#include <libdwgr.h>
-#include <libdxfrw.h>
+#include "pembaca_dxf.h"
+#include "penyimpan_dxf.h"
 
 #include <QFile>
 #include <QFileInfo>
+#include <QTemporaryDir>
 
 #include <cctype>
 #include <cmath>
@@ -129,39 +128,43 @@ HasilMuat muatBerkas(const QString &jalur)
     const bool dwg = tampakSebagaiDwg(jalur);
     dok->jenisBerkas = dwg ? QStringLiteral("DWG") : QStringLiteral("DXF");
 
-    // libdxfrw menerima nama berkas sebagai char* (pengodean lokal sistem)
-    const QByteArray namaLokal = QFile::encodeName(info.absoluteFilePath());
-
-    PembacaDrw pembaca(*dok);
-    bool ok = false;
-    try {
-        if (dwg) {
-            dwgR r(namaLokal.constData());
-            ok = r.read(&pembaca, true);
-        } else {
-            dxfRW r(namaLokal.constData());
-            ok = r.read(&pembaca, true);
+    // DWG dan DXF biner diubah dulu ke DXF ASCII oleh telisik-dwg.exe (program terpisah)
+    QByteArray isi;
+    {
+        QFile f(info.absoluteFilePath());
+        if (!f.open(QIODevice::ReadOnly)) {
+            hasil.pesan = QStringLiteral("Berkas tidak dapat dibuka:\n%1").arg(jalur);
+            return hasil;
         }
-    } catch (const std::exception &e) {
-        hasil.pesan = QStringLiteral("Terjadi galat saat membaca berkas: %1")
-                          .arg(QString::fromLocal8Bit(e.what()));
-        ok = false;
-    } catch (...) {
-        hasil.pesan = QStringLiteral("Terjadi galat tak dikenal saat membaca berkas.");
-        ok = false;
+        isi = f.readAll();
     }
+    if (dwg || dxfBiner(isi)) {
+        QTemporaryDir sementara;
+        const QString jalurDxf = sementara.filePath(QStringLiteral("konversi.dxf"));
+        QString pesan;
+        QFile f(jalurDxf);
+        if (!sementara.isValid() || !konversiDwgKeDxf(info.absoluteFilePath(), jalurDxf, &pesan)
+            || !f.open(QIODevice::ReadOnly)) {
+            if (dwg)
+                hasil.pesan = QStringLiteral("Berkas DWG versi %1 tidak dapat dibaca.\n%2")
+                                  .arg(namaVersiDwg(jalur), pesan);
+            else
+                hasil.pesan = QStringLiteral("Berkas DXF biner tidak dapat dibaca.\n%1").arg(pesan);
+            return hasil;
+        }
+        // Catatan konversi (bagian yang tidak ikut ke DXF) baru relevan saat menyimpan
+        isi = f.readAll();
+    }
+
+    PembacaDxf pembaca(*dok);
+    QString pesanUrai;
+    const bool ok = bacaDxf(isi, pembaca, &pesanUrai);
+    isi.clear();
 
     const bool adaIsi = !dok->ruangModel.empty() || !dok->ruangKertas.empty();
     if (!ok && !adaIsi) {
-        if (hasil.pesan.isEmpty()) {
-            if (dwg)
-                hasil.pesan = QStringLiteral(
-                    "Berkas DWG versi %1 belum dapat dibaca langsung.\n"
-                    "Dukungan cadangan melalui ODA File Converter hadir pada Fase 2.")
-                    .arg(namaVersiDwg(jalur));
-            else
-                hasil.pesan = QStringLiteral("Berkas DXF tidak dapat dibaca atau rusak.");
-        }
+        hasil.pesan = QStringLiteral("Berkas %1 tidak dapat dibaca atau rusak. %2")
+                          .arg(dwg ? QStringLiteral("DWG") : QStringLiteral("DXF"), pesanUrai);
         return hasil;
     }
 

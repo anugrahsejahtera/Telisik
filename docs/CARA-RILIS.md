@@ -15,8 +15,9 @@ Satu perintah, dari shell **MSYS2 UCRT64** di folder repo:
 
 ## Yang dikerjakan `rilis.sh`
 
-1. `paket.sh` — patch libdxfrw, bangun Release -O2, kumpulkan DLL dan lisensi ke
-   `dist/TELISIK-<versi>/`, buat `dist/TELISIK-<versi>.zip`.
+1. `paket.sh` — patch libdxfrw, bangun Release -O2, periksa dengan `nm` bahwa telisik.exe dkk.
+   bebas libdxfrw, kumpulkan DLL, lisensi, `telisik-dwg.exe`, dan sumber GPL-nya
+   (`sumber/telisik-dwg-sumber.zip`) ke `dist/TELISIK-<versi>/`, buat `dist/TELISIK-<versi>.zip`.
 2. Inno Setup (`installer/installer.iss`) — buat `dist/TELISIK-<versi>-setup.exe`.
 3. Push `main`, buat dan push tag `v<versi>`.
 4. Buat GitHub Release di repo privat `anugrahsejahtera/Telisik` berisi ZIP dan setup.exe.
@@ -44,5 +45,6 @@ Satu perintah, dari shell **MSYS2 UCRT64** di folder repo:
 
 ## Lisensi
 
-Selama Fase P belum selesai, telisik.exe memuat libdxfrw (GPL v2): rilis hanya untuk
-pemakaian sendiri. Lihat `LISENSI.txt` dan `PIHAK-KETIGA.txt`.
+telisik.exe, telisik-mcp.exe, dan telisik-cek.exe bebas GPL. Hanya `telisik-dwg.exe` yang memuat
+libdxfrw (GPL v2); kode sumbernya wajib ikut setiap paket (sudah otomatis lewat `paket.sh`).
+Lihat `LISENSI.txt` dan `PIHAK-KETIGA.txt`.
