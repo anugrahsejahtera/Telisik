@@ -3,7 +3,7 @@ resolver = "2"
 members = ["inti", "cek", "aplikasi", "mcp"]
 
 [workspace.package]
-version = "0.5.0"
+version = "0.5.1"
 edition = "2021"
 publish = false
 

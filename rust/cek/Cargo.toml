@@ -5,4 +5,4 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
-inti = { version = "0.5.0", path = "../inti" }
+inti = { version = "0.5.1", path = "../inti" }
