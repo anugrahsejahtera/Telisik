@@ -9,7 +9,10 @@ use inti::gambar::Geo;
 use crate::Dimuat;
 
 mod aksi;
+mod gambar4;
 mod ubah3;
+
+pub use gambar4::{BlokTunda, MTeksTunda, SisipSiap};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Alat {
@@ -44,6 +47,19 @@ pub enum Alat {
     Stretch,
     Join,
     Explode,
+    Poligon,
+    Elips,
+    Spline,
+    MTeks,
+    Arsir,
+    DimLinear,
+    DimAligned,
+    DimSudut,
+    DimJari,
+    DimDiameter,
+    Leader,
+    Blok,
+    Sisip,
 }
 
 impl Alat {
@@ -80,6 +96,19 @@ impl Alat {
             Alat::Stretch => "Stretch",
             Alat::Join => "Join",
             Alat::Explode => "Explode",
+            Alat::Poligon => "Poligon",
+            Alat::Elips => "Elips",
+            Alat::Spline => "Spline",
+            Alat::MTeks => "MText",
+            Alat::Arsir => "Arsir",
+            Alat::DimLinear => "Dim. Linear",
+            Alat::DimAligned => "Dim. Miring",
+            Alat::DimSudut => "Dim. Sudut",
+            Alat::DimJari => "Dim. Jari-jari",
+            Alat::DimDiameter => "Dim. Diameter",
+            Alat::Leader => "Leader",
+            Alat::Blok => "Buat Blok",
+            Alat::Sisip => "Sisip Blok",
         }
     }
     /// Alias perintah ala AutoCAD (diketik lalu Enter/Spasi); nama Indonesia juga diterima.
@@ -91,16 +120,16 @@ impl Alat {
             Alat::Meteran => &["DI", "DIST"],
             Alat::Luas => &["AA", "AREA"],
             Alat::Koordinat => &["ID"],
-            Alat::JariJari => &["DRA"],
-            Alat::Diameter => &["DDI"],
-            Alat::Sudut => &["DAN"],
+            Alat::JariJari => &["UJARI"],
+            Alat::Diameter => &["UDIA"],
+            Alat::Sudut => &["USUDUT"],
             Alat::PanjangBusur => &["LEN"],
             Alat::Garis => &["L", "LINE"],
             Alat::Polyline => &["PL", "PLINE"],
             Alat::Persegi => &["REC", "RECTANG"],
             Alat::Lingkaran => &["C", "CIRCLE"],
             Alat::Busur => &["A", "ARC"],
-            Alat::Teks => &["DT", "T", "TEXT"],
+            Alat::Teks => &["DT", "TEXT"],
             Alat::Pindah => &["M", "MOVE"],
             Alat::Salin => &["CO", "CP", "COPY"],
             Alat::Putar => &["RO", "ROTATE"],
@@ -116,9 +145,22 @@ impl Alat {
             Alat::Stretch => &["S", "STRETCH"],
             Alat::Join => &["J", "JOIN"],
             Alat::Explode => &["X", "EXPLODE"],
+            Alat::Poligon => &["POL", "POLYGON"],
+            Alat::Elips => &["EL", "ELLIPSE"],
+            Alat::Spline => &["SPL", "SPLINE"],
+            Alat::MTeks => &["T", "MT", "MTEXT"],
+            Alat::Arsir => &["H", "BH", "HATCH"],
+            Alat::DimLinear => &["DLI", "DIMLINEAR"],
+            Alat::DimAligned => &["DAL", "DIMALIGNED"],
+            Alat::DimSudut => &["DAN", "DIMANGULAR"],
+            Alat::DimJari => &["DRA", "DIMRADIUS"],
+            Alat::DimDiameter => &["DDI", "DIMDIAMETER"],
+            Alat::Leader => &["LE", "LEAD", "LEADER", "QLEADER"],
+            Alat::Blok => &["B", "BLOCK"],
+            Alat::Sisip => &["I", "INSERT"],
         }
     }
-    pub const SEMUA: [Alat; 31] = [
+    pub const SEMUA: [Alat; 44] = [
         Alat::Pilih,
         Alat::Geser,
         Alat::Zoom,
@@ -150,6 +192,19 @@ impl Alat {
         Alat::Stretch,
         Alat::Join,
         Alat::Explode,
+        Alat::Poligon,
+        Alat::Elips,
+        Alat::Spline,
+        Alat::MTeks,
+        Alat::Arsir,
+        Alat::DimLinear,
+        Alat::DimAligned,
+        Alat::DimSudut,
+        Alat::DimJari,
+        Alat::DimDiameter,
+        Alat::Leader,
+        Alat::Blok,
+        Alat::Sisip,
     ];
     /// Alat dari teks perintah (alias AutoCAD atau nama Indonesia tanpa spasi/tanda).
     pub fn dari_perintah(t: &str) -> Option<Alat> {
@@ -157,7 +212,14 @@ impl Alat {
         Alat::SEMUA.into_iter().find(|a| a.alias().contains(&t) || bersih(a.nama()) == t)
     }
     pub fn gambar(self) -> bool {
-        matches!(self, Alat::Garis | Alat::Polyline | Alat::Persegi | Alat::Lingkaran | Alat::Busur | Alat::Teks)
+        matches!(self, Alat::Garis | Alat::Polyline | Alat::Persegi | Alat::Lingkaran | Alat::Busur | Alat::Teks) || self.r4()
+    }
+    /// Gambar lanjutan (R4).
+    pub fn r4(self) -> bool {
+        matches!(
+            self,
+            Alat::Poligon | Alat::Elips | Alat::Spline | Alat::MTeks | Alat::Arsir | Alat::DimLinear | Alat::DimAligned | Alat::DimSudut | Alat::DimJari | Alat::DimDiameter | Alat::Leader | Alat::Blok | Alat::Sisip
+        )
     }
     pub fn ubah(self) -> bool {
         matches!(self, Alat::Pindah | Alat::Salin | Alat::Putar | Alat::Skala | Alat::Cermin)
@@ -328,6 +390,18 @@ pub struct Kanvas {
     array_polar: Option<(usize, f64)>,
     /// Join/Explode/Array dijalankan langsung bila objek sudah dipilih sebelum perintah.
     segera: bool,
+    /// R4
+    sisi_poligon: usize,
+    pola_arsir: String,
+    skala_arsir: f64,
+    pub mteks_tunda: Option<MTeksTunda>,
+    pub blok_tunda: Option<BlokTunda>,
+    nama_blok_baru: Option<String>,
+    sisip_siap: Option<SisipSiap>,
+    /// Jenis garis untuk objek baru ("BYLAYER" = ikut lapisan).
+    pub jenis_garis_aktif: String,
+    /// Tombol "→ pilihan" ditekan.
+    pub terapkan_jenis_garis: bool,
 }
 
 impl Default for Kanvas {
@@ -366,6 +440,15 @@ impl Default for Kanvas {
             array_tunda: None,
             array_polar: None,
             segera: false,
+            sisi_poligon: 6,
+            pola_arsir: "ANSI31".into(),
+            skala_arsir: 1.0,
+            mteks_tunda: None,
+            blok_tunda: None,
+            nama_blok_baru: None,
+            sisip_siap: None,
+            jenis_garis_aktif: "BYLAYER".into(),
+            terapkan_jenis_garis: false,
         }
     }
 }
@@ -386,6 +469,7 @@ impl Kanvas {
         if alat != Alat::Pilih {
             self.perintah_terakhir = Some(alat);
         }
+        self.mulai_r4();
     }
 
     pub fn batal(&mut self) {
@@ -721,6 +805,7 @@ impl Kanvas {
             Alat::Lingkaran => if n == 0 { "Lingkaran: klik titik pusat." } else { "Lingkaran: klik titik pada keliling, atau ketik jari-jari lalu Enter." }.into(),
             Alat::Busur => ["Busur: klik titik awal.", "Busur: klik titik yang dilalui busur.", "Busur: klik titik akhir."][n.min(2)].into(),
             Alat::Teks => "Teks: klik titik sisip (kiri bawah teks).".into(),
+            a if a.r4() => self.petunjuk_r4(),
             a if self.pilihan.is_empty() => format!("{}: pilih objek dulu (Spasi → klik objek), lalu pilih alat ini lagi.", a.nama()),
             Alat::Pindah => if n == 0 { "Pindah: klik titik dasar.".into() } else { format!("Pindah: klik titik tujuan.{lap}") },
             Alat::Salin => if n == 0 { "Salin: klik titik dasar.".into() } else { format!("Salin: klik titik tujuan (boleh berkali-kali). Esc = selesai.{lap}") },

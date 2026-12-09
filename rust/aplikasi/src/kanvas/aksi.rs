@@ -35,7 +35,7 @@ impl Kanvas {
         self.lapisan_aktif = d.gambar.lapisan.iter().position(|l| l.nama == "0").unwrap_or(0);
     }
 
-    fn boleh_sunting(&mut self, fitur: &str) -> bool {
+    pub(super) fn boleh_sunting(&mut self, fitur: &str) -> bool {
         if !self.lisensi {
             self.perlu_lisensi = Some(fitur.into());
         }
@@ -158,12 +158,9 @@ impl Kanvas {
 
     fn tambah(&mut self, d: &mut Dimuat, e: EntitasBaru) {
         if d.gambar.lapisan.is_empty() {
-            d.gambar.lapisan.push(inti::Lapisan { nama: "0".into(), warna: [255, 255, 255], tampil: true });
+            d.gambar.lapisan.push(inti::Lapisan { nama: "0".into(), warna: [255, 255, 255], tampil: true, pola: 0 });
         }
-        let (nama, lap) = (self.alat.nama(), self.lapisan_aktif.min(d.gambar.lapisan.len() - 1));
-        self.jalankan(d, |r, g| {
-            r.tambah(g, nama, e, lap);
-        });
+        self.tambah_banyak(d, vec![e]);
     }
 
     fn klik(&mut self, d: &mut Dimuat, mentah: Titik, q: Titik, shift: bool, ctrl: bool) {
@@ -322,6 +319,7 @@ impl Kanvas {
                     None => self.titik.push(q),
                 }
             }
+            a if a.r4() => self.klik_r4(d, mentah, q),
             _ => self.klik_r3(d, mentah, q, shift),
         }
     }
@@ -330,6 +328,9 @@ impl Kanvas {
     pub fn selesai(&mut self, d: &mut Dimuat) {
         if !self.ketikan.is_empty() {
             self.terapkan_ketikan(d);
+            return;
+        }
+        if self.selesai_r4(d) {
             return;
         }
         match self.alat {
@@ -371,6 +372,9 @@ impl Kanvas {
             self.nilai_r3(v);
             return;
         }
+        if teks.parse::<f64>().is_ok_and(|v| self.nilai_r4(v)) {
+            return;
+        }
         let (Ok(v), Some(p)) = (teks.parse::<f64>(), self.titik.last().copied()) else {
             self.pesan = format!("Masukan tidak dikenal: {teks}");
             return;
@@ -385,7 +389,14 @@ impl Kanvas {
                 let q = [p[0] + v * arah[0].signum(), p[1] + v * arah[1].signum()];
                 self.klik(d, q, q, false, false);
             }
-            Alat::Lingkaran => self.klik(d, [p[0] + v, p[1]], [p[0] + v, p[1]], false, false),
+            Alat::Lingkaran | Alat::Poligon => self.klik(d, [p[0] + v, p[1]], [p[0] + v, p[1]], false, false),
+            Alat::Elips if self.titik.len() == 2 => {
+                let (c, a) = (self.titik[0], self.titik[1]);
+                let l = panjang(c, a).max(1e-300);
+                let q = [c[0] - (a[1] - c[1]) / l * v, c[1] + (a[0] - c[0]) / l * v];
+                self.klik(d, q, q, false, false);
+            }
+            Alat::Elips | Alat::Spline | Alat::Leader | Alat::Arsir | Alat::DimLinear | Alat::DimAligned => self.klik(d, sepanjang, sepanjang, false, false),
             Alat::Putar if self.titik.len() == 1 => self.terapkan_ubah(d, Ubah::putar(p, v.to_radians()), false),
             Alat::Skala if v > 0.0 => {
                 let m = Ubah::skala(self.titik[0], v);
@@ -420,6 +431,7 @@ impl Kanvas {
             ("E" | "ERASE" | "HAPUS", _) if self.pilihan.is_empty() => self.pesan = "Hapus: pilih objek dulu, lalu ketik E.".into(),
             ("E" | "ERASE" | "HAPUS", _) => self.hapus_pilihan(d),
             ("ZE" | "ZA", _) => self.perlu_pas = true,
+            (t, _) if self.perintah_r4(t) => {}
             _ => match Alat::dari_perintah(t) {
                 Some(a) => self.atur_alat(a),
                 None => self.pesan = format!("Perintah tidak dikenal: {t}"),
@@ -436,24 +448,27 @@ impl Kanvas {
         }
     }
 
-    fn bentuk_layar(&self, ui: &egui::Ui, rect: Rect, b: &Bentuk, warna: Color32, tebal: f32, keluar: &mut Vec<Shape>) {
+    /// `pola`: panjang putus-putus jenis garis (dunia); kosong = utuh.
+    #[allow(clippy::too_many_arguments)]
+    fn bentuk_layar(&self, ui: &egui::Ui, rect: Rect, b: &Bentuk, warna: Color32, tebal: f32, pola: &[f64], keluar: &mut Vec<Shape>) {
         let garis = Stroke::new(tebal, warna);
         let kl = |p: Titik| self.ke_layar(rect, p);
+        let pola_px: Vec<f32> = pola.iter().map(|d| (d * self.skala) as f32).collect();
         match b {
-            Bentuk::Garis(p, q) => keluar.push(Shape::line_segment([kl(*p), kl(*q)], garis)),
+            Bentuk::Garis(p, q) => putus_putus(vec![kl(*p), kl(*q)], &pola_px, garis, keluar),
             Bentuk::Lintasan { titik, tutup } => {
                 let mut t: Vec<Pos2> = titik.iter().map(|p| kl(*p)).collect();
                 if *tutup && t.len() > 2 {
                     t.push(t[0]);
                 }
-                keluar.push(Shape::line(t, garis));
+                putus_putus(t, &pola_px, garis, keluar);
             }
             Bentuk::Busur { pusat: c, r, awal, akhir } => {
                 // Jumlah ruas menyesuaikan ukuran busur di layar
                 let sapuan = akhir - awal;
                 let n = ((r * self.skala).sqrt() * sapuan.abs() * 1.5).clamp(8.0, 720.0) as usize;
                 let t = (0..=n).map(|i| kl(titik_busur(*c, *r, awal + sapuan * i as f64 / n as f64))).collect();
-                keluar.push(Shape::line(t, garis));
+                putus_putus(t, &pola_px, garis, keluar);
             }
             Bentuk::Isian(t) => keluar.push(Shape::convex_polygon(t.iter().map(|p| kl(*p)).collect(), warna, Stroke::NONE)),
             Bentuk::Titik(p) => keluar.push(Shape::circle_filled(kl(*p), 1.5 * tebal, warna)),
@@ -487,7 +502,7 @@ impl Kanvas {
             }
         }
         let ctx = ui.ctx().clone();
-        if ctx.memory(|m| m.focused().is_none()) && self.teks_tunda.is_none() && self.array_tunda.is_none() {
+        if ctx.memory(|m| m.focused().is_none()) && self.teks_tunda.is_none() && self.array_tunda.is_none() && self.mteks_tunda.is_none() && self.blok_tunda.is_none() {
             self.pintasan(&ctx, d);
         }
         if std::mem::take(&mut self.segera) {
@@ -595,14 +610,15 @@ impl Kanvas {
                 bentuk.push(Shape::rect_filled(Rect::from_center_size(self.ke_layar(rect, *a), Vec2::splat(1.0)), 0.0, warna));
                 continue;
             }
-            self.bentuk_layar(ui, rect, &o.bentuk, warna, 1.0, &mut bentuk);
+            let pola = d.gambar.pola.get(o.pola as usize).map(|p| p.as_slice()).unwrap_or(&[]);
+            self.bentuk_layar(ui, rect, &o.bentuk, warna, 1.0, pola, &mut bentuk);
         }
         // Sorot pilihan
         let sorot = Color32::from_rgb(0x4d, 0xa3, 0xff);
         for &e in &self.pilihan {
             for i in d.gambar.info[e].objek.clone() {
                 if self.objek_tampil(d, i) {
-                    self.bentuk_layar(ui, rect, &d.gambar.objek[i].bentuk, sorot, 2.5, &mut bentuk);
+                    self.bentuk_layar(ui, rect, &d.gambar.objek[i].bentuk, sorot, 2.5, &[], &mut bentuk);
                 }
             }
         }
@@ -629,7 +645,7 @@ impl Kanvas {
                 Alat::Lingkaran => pratinjau.push(Shape::circle_stroke(al, al.distance(ql), gb)),
                 Alat::Busur if self.titik.len() == 2 => {
                     if let Some((c, r, a, z)) = busur_tiga_titik(self.titik[0], self.titik[1], q) {
-                        self.bentuk_layar(ui, rect, &Bentuk::Busur { pusat: c, r, awal: a, akhir: z }, bantu, 1.0, &mut pratinjau);
+                        self.bentuk_layar(ui, rect, &Bentuk::Busur { pusat: c, r, awal: a, akhir: z }, bantu, 1.0, &[], &mut pratinjau);
                     }
                 }
                 Alat::Sudut if self.titik.len() == 2 => pratinjau.push(Shape::line_segment([self.ke_layar(rect, self.titik[0]), ql], gb)),
@@ -637,10 +653,15 @@ impl Kanvas {
                 _ if self.alat.berbasis_titik() => pratinjau.push(Shape::line_segment([al, ql], gb)),
                 _ => {}
             }
+            if self.alat.r4() {
+                for b in self.pratinjau_r4(d, q) {
+                    self.bentuk_layar(ui, rect, &b, bantu, 1.0, &[], &mut pratinjau);
+                }
+            }
             if let Some(m) = self.ubah_dari(q) {
                 for &e in self.pilihan.iter().take(500) {
                     for i in d.gambar.info[e].objek.clone() {
-                        self.bentuk_layar(ui, rect, &d.gambar.objek[i].bentuk.diubah(&m), bantu, 1.0, &mut pratinjau);
+                        self.bentuk_layar(ui, rect, &d.gambar.objek[i].bentuk.diubah(&m), bantu, 1.0, &[], &mut pratinjau);
                     }
                 }
             }
@@ -808,6 +829,45 @@ impl Kanvas {
         } else if batal {
             self.teks_tunda = None;
         }
+    }
+}
+
+/// Garis layar putus-putus menurut pola (piksel; + garis, − celah, 0 titik).
+/// Utuh bila pola kosong, terlalu rapat (< 4 piksel), atau terlalu banyak potongan.
+fn putus_putus(t: Vec<Pos2>, pola: &[f32], garis: Stroke, keluar: &mut Vec<Shape>) {
+    let total: f32 = pola.iter().map(|d| d.abs()).sum();
+    let panjang: f32 = t.windows(2).map(|w| w[0].distance(w[1])).sum();
+    if pola.is_empty() || total < 4.0 || panjang / total > 5000.0 {
+        keluar.push(Shape::line(t, garis));
+        return;
+    }
+    let (mut k, mut sisa) = (0usize, pola[0].abs().max(1.0));
+    let mut kini: Vec<Pos2> = vec![t[0]];
+    for w in t.windows(2) {
+        let (mut a, b) = (w[0], w[1]);
+        let mut l = a.distance(b);
+        while l > 0.0 {
+            let langkah = sisa.min(l);
+            let p = a + (b - a) * (langkah / l);
+            if pola[k] >= 0.0 {
+                kini.push(p);
+            }
+            a = p;
+            l -= langkah;
+            sisa -= langkah;
+            if sisa <= 1e-3 {
+                if pola[k] >= 0.0 && kini.len() >= 2 {
+                    keluar.push(Shape::line(std::mem::take(&mut kini), garis));
+                }
+                kini.clear();
+                k = (k + 1) % pola.len();
+                sisa = pola[k].abs().max(1.0);
+                kini.push(a);
+            }
+        }
+    }
+    if pola[k] >= 0.0 && kini.len() >= 2 {
+        keluar.push(Shape::line(kini, garis));
     }
 }
 

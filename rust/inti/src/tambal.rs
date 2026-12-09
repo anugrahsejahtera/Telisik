@@ -6,6 +6,8 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::gambar::{Gambar, Titik};
+use crate::anotasi::{Dimensi, JenisDimensi};
+use crate::geometri::Ubah;
 use crate::sunting::{Asal, EntitasBaru, Suntingan};
 
 pub struct HasilTambal {
@@ -28,6 +30,7 @@ pub fn tambal(g: &Gambar) -> Result<HasilTambal, String> {
         return Err("Bagian ENTITIES pada DXF tidak dapat dibaca.".into());
     }
     t.baca_kepala();
+    t.cari_blok();
     let mut hasil = HasilTambal { isi: Vec::new(), diterapkan: 0, ditambah: 0, gagal: Vec::new() };
 
     // Teks salinan diambil dari isi asli sebelum entitas asalnya ditambal
@@ -46,7 +49,7 @@ pub fn tambal(g: &Gambar) -> Result<HasilTambal, String> {
             }
             Asal::Baru(e) => {
                 let lapisan = t.nama_lapisan(&g.lapisan[info.lapisan].nama);
-                match t.tulis_baru(e, &lapisan, &info.sunting) {
+                match t.tulis_baru(e, &lapisan, &info.sunting, g) {
                     Some(l) => tambahan.push(l),
                     None => hasil.gagal.push(format!("{} baru", e.jenis())),
                 }
@@ -78,6 +81,7 @@ pub fn tambal(g: &Gambar) -> Result<HasilTambal, String> {
         t.sebelum_baris.entry(akhir).or_default().extend(l);
         hasil.ditambah += 1;
     }
+    t.tutup_blok();
     t.perbarui_handseed();
     hasil.isi = t.hasil();
     Ok(hasil)
@@ -115,6 +119,19 @@ struct Tambal {
     handle_awal: u64,
     ada_handle: bool,
     pemilik: String,
+    /// Pasangan ENDSEC bagian BLOCKS, dan "0 SECTION" bagian ENTITIES.
+    akhir_blok: Option<usize>,
+    seksi_entitas: usize,
+    /// Pasangan ENDTAB tabel BLOCK_RECORD, handle tabelnya, dan pasangan kode 70 jumlahnya.
+    akhir_brec: Option<usize>,
+    tabel_brec: String,
+    jumlah_brec: Option<usize>,
+    nama_blok: HashSet<String>,
+    blok_ditulis: HashSet<String>,
+    nomor_d: u64,
+    def_blok: Vec<Vec<u8>>,
+    rec_blok: Vec<Vec<u8>>,
+    rec_baru: usize,
 }
 
 fn bersih(b: &[u8]) -> &[u8] {
@@ -208,6 +225,17 @@ impl Tambal {
             handle_awal: 1,
             ada_handle: false,
             pemilik: String::new(),
+            akhir_blok: None,
+            seksi_entitas: 0,
+            akhir_brec: None,
+            tabel_brec: String::new(),
+            jumlah_brec: None,
+            nama_blok: HashSet::new(),
+            blok_ditulis: HashSet::new(),
+            nomor_d: 1,
+            def_blok: Vec::new(),
+            rec_blok: Vec::new(),
+            rec_baru: 0,
         })
     }
 
@@ -236,6 +264,179 @@ impl Tambal {
     fn sisip_setelah(&mut self, baris: usize, kode: i32, v: f64) {
         let l = self.setelah_baris.entry(baris).or_default();
         kv(l, kode, &angka_dxf(v));
+    }
+
+    /// Mencari bagian BLOCKS, tabel BLOCK_RECORD, dan nama blok yang sudah ada.
+    fn cari_blok(&mut self) {
+        let n = self.pasangan.len();
+        let mut seksi = String::new();
+        let mut tabel = String::new();
+        let mut p = 0;
+        while p + 1 < n {
+            let kode = self.pasangan[p].kode;
+            if kode != 0 {
+                p += 1;
+                continue;
+            }
+            let j = besar(self.nilai(p));
+            match j.as_str() {
+                "SECTION" if self.pasangan[p + 1].kode == 2 => {
+                    seksi = besar(self.nilai(p + 1));
+                    if seksi == "ENTITIES" {
+                        self.seksi_entitas = p;
+                    }
+                }
+                "ENDSEC" => {
+                    if seksi == "BLOCKS" {
+                        self.akhir_blok = Some(p);
+                    }
+                    seksi.clear();
+                }
+                "TABLE" if self.pasangan[p + 1].kode == 2 => {
+                    tabel = besar(self.nilai(p + 1));
+                    if tabel == "BLOCK_RECORD" {
+                        let mut q = p + 2;
+                        while q < n && self.pasangan[q].kode != 0 {
+                            match self.pasangan[q].kode {
+                                5 => self.tabel_brec = String::from_utf8_lossy(self.nilai(q)).into_owned(),
+                                70 => self.jumlah_brec = Some(q),
+                                _ => {}
+                            }
+                            q += 1;
+                        }
+                    }
+                }
+                "ENDTAB" => {
+                    if tabel == "BLOCK_RECORD" {
+                        self.akhir_brec = Some(p);
+                    }
+                    tabel.clear();
+                }
+                "BLOCK" | "BLOCK_RECORD" => {
+                    let mut q = p + 1;
+                    while q < n && self.pasangan[q].kode != 0 {
+                        if self.pasangan[q].kode == 2 {
+                            let nama = besar(self.nilai(q));
+                            if let Some(k) = nama.strip_prefix("*D").and_then(|k| k.parse::<u64>().ok()) {
+                                self.nomor_d = self.nomor_d.max(k + 1);
+                            }
+                            self.nama_blok.insert(nama);
+                            break;
+                        }
+                        q += 1;
+                    }
+                }
+                _ => {}
+            }
+            p += 1;
+        }
+    }
+
+    /// Menambah definisi blok (dan rekamannya untuk R2000+); `isi` ditulis dengan pemilik rekaman itu.
+    fn tambah_blok(&mut self, nama: &str, anonim: bool, isi: impl FnOnce(&mut Tambal) -> Option<Vec<Vec<u8>>>) -> Option<()> {
+        let r12 = self.r12();
+        if !r12 && (self.akhir_brec.is_none() || self.tabel_brec.is_empty()) {
+            return None;
+        }
+        let rec = if r12 { String::new() } else { String::from_utf8_lossy(&self.handle_baru()).into_owned() };
+        let model = std::mem::replace(&mut self.pemilik, rec.clone());
+        let isi = isi(self);
+        self.pemilik = model.clone();
+        let mut isi = isi?;
+        if !r12 && !model.is_empty() {
+            // Salinan entitas berkas masih menunjuk ruang model sebagai pemilik
+            for k in (0..isi.len().saturating_sub(1)).step_by(2) {
+                if bersih(&isi[k]) == b"330" && isi[k + 1] == model.as_bytes() {
+                    isi[k + 1] = rec.as_bytes().to_vec();
+                }
+            }
+        }
+        let flag: &[u8] = if anonim { b"1" } else { b"0" };
+        let mut l = Vec::new();
+        kv(&mut l, 0, b"BLOCK");
+        if self.ada_handle {
+            let h = self.handle_baru();
+            kv(&mut l, 5, &h);
+        }
+        if !r12 {
+            kv(&mut l, 330, rec.as_bytes());
+            kv(&mut l, 100, b"AcDbEntity");
+        }
+        kv(&mut l, 8, b"0");
+        if !r12 {
+            kv(&mut l, 100, b"AcDbBlockBegin");
+        }
+        kv(&mut l, 2, nama.as_bytes());
+        kv(&mut l, 70, flag);
+        for k in [10, 20, 30] {
+            kv(&mut l, k, b"0.0");
+        }
+        kv(&mut l, 3, nama.as_bytes());
+        kv(&mut l, 1, b"");
+        l.extend(isi);
+        kv(&mut l, 0, b"ENDBLK");
+        if self.ada_handle {
+            let h = self.handle_baru();
+            kv(&mut l, 5, &h);
+        }
+        if !r12 {
+            kv(&mut l, 330, rec.as_bytes());
+            kv(&mut l, 100, b"AcDbEntity");
+        }
+        kv(&mut l, 8, b"0");
+        if !r12 {
+            kv(&mut l, 100, b"AcDbBlockEnd");
+            let mut r = Vec::new();
+            kv(&mut r, 0, b"BLOCK_RECORD");
+            kv(&mut r, 5, rec.as_bytes());
+            kv(&mut r, 330, self.tabel_brec.clone().as_bytes());
+            kv(&mut r, 100, b"AcDbSymbolTableRecord");
+            kv(&mut r, 100, b"AcDbBlockTableRecord");
+            kv(&mut r, 2, nama.as_bytes());
+            kv(&mut r, 340, b"0");
+            if self.versi.as_str() >= "AC1021" {
+                kv(&mut r, 70, b"0");
+                kv(&mut r, 280, b"1");
+                kv(&mut r, 281, b"0");
+            }
+            self.rec_blok.extend(r);
+            self.rec_baru += 1;
+        }
+        self.def_blok.extend(l);
+        self.nama_blok.insert(nama.to_uppercase());
+        Some(())
+    }
+
+    /// Menaruh definisi dan rekaman blok baru di tempatnya.
+    fn tutup_blok(&mut self) {
+        if self.def_blok.is_empty() {
+            return;
+        }
+        let def = std::mem::take(&mut self.def_blok);
+        match self.akhir_blok {
+            Some(p) => {
+                let b = self.pasangan[p].baris_kode;
+                self.sebelum_baris.entry(b).or_default().extend(def);
+            }
+            None => {
+                let mut l = Vec::new();
+                kv(&mut l, 0, b"SECTION");
+                kv(&mut l, 2, b"BLOCKS");
+                l.extend(def);
+                kv(&mut l, 0, b"ENDSEC");
+                let b = self.pasangan[self.seksi_entitas].baris_kode;
+                self.sebelum_baris.entry(b).or_default().extend(l);
+            }
+        }
+        if let Some(p) = self.akhir_brec {
+            let rec = std::mem::take(&mut self.rec_blok);
+            let b = self.pasangan[p].baris_kode;
+            self.sebelum_baris.entry(b).or_default().extend(rec);
+            if let Some(q) = self.jumlah_brec {
+                let v = self.angka(q) as usize + self.rec_baru;
+                self.atur_nilai(q, v.to_string().as_bytes());
+            }
+        }
     }
 
     fn cari_entitas(&mut self) -> bool {
@@ -546,9 +747,45 @@ impl Tambal {
         let mut sub = String::new();
         let mut g = Bagian { jenis: jenis.to_string(), ..Default::default() };
         let mut k_simpul = 0usize;
+        let (mut ada6, mut baris8, mut elevasi) = (false, None, false);
         let mut p = awal + 1;
         while p < akhir {
             let kode = self.pasangan[p].kode;
+            if sub.is_empty() {
+                if let (6, Some(nama)) = (kode, &s.jenis_garis) {
+                    self.atur_nilai(p, nama.as_bytes());
+                    ada6 = true;
+                } else if kode == 8 {
+                    baris8 = Some(self.pasangan[p].baris_nilai);
+                }
+            }
+            if jenis == "HATCH" && sub.is_empty() {
+                match kode {
+                    // Titik elevasi (x, y selalu 0)
+                    10 if !elevasi => {
+                        elevasi = true;
+                        p += 1;
+                        continue;
+                    }
+                    52 | 53 => {
+                        let v = arah(self.angka(p));
+                        self.atur_angka(p, v);
+                    }
+                    41 | 49 => {
+                        let v = self.angka(p) * sk;
+                        self.atur_angka(p, v);
+                    }
+                    43 | 45 if p + 1 < akhir && self.pasangan[p + 1].kode == kode + 1 => {
+                        let v = [self.angka(p), self.angka(p + 1)];
+                        let q = if kode == 43 { u.titik(v) } else { u.vektor(v) };
+                        self.atur_angka(p, q[0]);
+                        self.atur_angka(p + 1, q[1]);
+                        p += 2;
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
             if kode == 0 {
                 selesaikan(self, &g);
                 sub = besar(self.nilai(p));
@@ -596,6 +833,9 @@ impl Tambal {
             p += 1;
         }
         selesaikan(self, &g);
+        if let (Some(nama), false, Some(b)) = (&s.jenis_garis, ada6, baris8) {
+            kv(self.setelah_baris.entry(b).or_default(), 6, nama.as_bytes());
+        }
     }
 
     /// Teks salinan entitas berkas (handle baru, tanpa reaktor), lalu diterapkan suntingannya.
@@ -665,7 +905,25 @@ impl Tambal {
     }
 
     /// Entitas baru dari data, lalu diterapkan suntingannya (pindah/putar/grip setelah dibuat).
-    fn tulis_baru(&mut self, e: &EntitasBaru, lapisan: &[u8], s: &Suntingan) -> Option<Vec<Vec<u8>>> {
+    fn tulis_baru(&mut self, e: &EntitasBaru, lapisan: &[u8], s: &Suntingan, g: &Gambar) -> Option<Vec<Vec<u8>>> {
+        if !e.sederhana() {
+            // Entitas majemuk: suntingan afin diterapkan ke datanya, lalu ditulis apa adanya
+            let e2 = if s.ubah.satuan_kah() { e.clone() } else { e.diubah(&s.ubah) };
+            let s2 = Suntingan { jenis_garis: s.jenis_garis.clone(), ..Default::default() };
+            // shortcut: dimensi R12 ditulis sebagai bentuk dasarnya karena pembaca (crate `dxf`) tidak mengenal DIMENSION R12
+            if self.r12() && matches!(e2, EntitasBaru::Elips { .. } | EntitasBaru::Spline { .. } | EntitasBaru::MTeks { .. } | EntitasBaru::Arsir { .. } | EntitasBaru::Leader { .. } | EntitasBaru::Dimensi(_)) {
+                // DXF R12 tidak mengenal jenis ini: ditulis sebagai bentuk dasarnya
+                let mut l = Vec::new();
+                for b in e2.bentuk() {
+                    if let Some(d) = crate::ubah_lanjut::entitas_dari_bentuk(&b) {
+                        l.extend(self.tulis_baru(&d, lapisan, &s2, g)?);
+                    }
+                }
+                return (!l.is_empty()).then_some(l);
+            }
+            let l = self.tulis_majemuk(&e2, lapisan, g)?;
+            return Some(self.terapkan_pada_baris(l, e2.jenis(), &s2));
+        }
         let mut l: Vec<Vec<u8>> = Vec::new();
         let a = |l: &mut Vec<Vec<u8>>, k: i32, v: f64| kv(l, k, &angka_dxf(v));
         let r12 = self.r12();
@@ -771,6 +1029,272 @@ impl Tambal {
         Some(self.terapkan_pada_baris(l, jenis, s))
     }
 
+    /// Kepala entitas: jenis, handle, pemilik, lapisan, subkelas.
+    fn kepala(&mut self, l: &mut Vec<Vec<u8>>, jenis: &str, lapisan: &[u8], subkelas: &str) {
+        let r12 = self.r12();
+        kv(l, 0, jenis.as_bytes());
+        if self.ada_handle {
+            let h = self.handle_baru();
+            kv(l, 5, &h);
+        }
+        if !r12 {
+            if !self.pemilik.is_empty() {
+                kv(l, 330, self.pemilik.as_bytes());
+            }
+            kv(l, 100, b"AcDbEntity");
+        }
+        kv(l, 8, lapisan);
+        if !r12 && !subkelas.is_empty() {
+            kv(l, 100, subkelas.as_bytes());
+        }
+    }
+
+    fn titik3(l: &mut Vec<Vec<u8>>, kode: i32, p: Titik) {
+        kv(l, kode, &angka_dxf(p[0]));
+        kv(l, kode + 10, &angka_dxf(p[1]));
+        kv(l, kode + 20, b"0.0");
+    }
+
+    /// Entitas R4 (elips, spline, mtext, teks tengah, solid, arsir, dimensi, leader, sisip).
+    fn tulis_majemuk(&mut self, e: &EntitasBaru, lapisan: &[u8], g: &Gambar) -> Option<Vec<Vec<u8>>> {
+        let r12 = self.r12();
+        let mut l = Vec::new();
+        let a = |l: &mut Vec<Vec<u8>>, k: i32, v: f64| kv(l, k, &angka_dxf(v));
+        let normal = |l: &mut Vec<Vec<u8>>| {
+            kv(l, 210, b"0.0");
+            kv(l, 220, b"0.0");
+            kv(l, 230, b"1.0");
+        };
+        match e {
+            EntitasBaru::Elips { pusat, mayor, rasio, awal, akhir } => {
+                self.kepala(&mut l, "ELLIPSE", lapisan, "AcDbEllipse");
+                Self::titik3(&mut l, 10, *pusat);
+                Self::titik3(&mut l, 11, *mayor);
+                normal(&mut l);
+                a(&mut l, 40, rasio.clamp(1e-6, 1.0));
+                a(&mut l, 41, *awal);
+                a(&mut l, 42, *akhir);
+            }
+            EntitasBaru::Spline { kendali } if kendali.len() >= 2 => {
+                let (p, simpul) = crate::sunting::spline_simpul(kendali.len());
+                self.kepala(&mut l, "SPLINE", lapisan, "AcDbSpline");
+                normal(&mut l);
+                kv(&mut l, 70, b"8");
+                kv(&mut l, 71, p.to_string().as_bytes());
+                kv(&mut l, 72, simpul.len().to_string().as_bytes());
+                kv(&mut l, 73, kendali.len().to_string().as_bytes());
+                kv(&mut l, 74, b"0");
+                a(&mut l, 42, 1e-10);
+                a(&mut l, 43, 1e-10);
+                for k in &simpul {
+                    a(&mut l, 40, *k);
+                }
+                for c in kendali {
+                    Self::titik3(&mut l, 10, *c);
+                }
+            }
+            EntitasBaru::MTeks { pos, tinggi, lebar, sudut, isi } if !isi.is_empty() => {
+                self.kepala(&mut l, "MTEXT", lapisan, "AcDbMText");
+                Self::titik3(&mut l, 10, *pos);
+                a(&mut l, 40, *tinggi);
+                a(&mut l, 41, *lebar);
+                kv(&mut l, 71, b"1");
+                kv(&mut l, 72, b"1");
+                // Baris baru MTEXT = \P
+                let teks = isi.lines().map(Self::teks_dxf).collect::<Vec<_>>().join(&b"\\P"[..]);
+                let mut potong = teks.chunks(250).collect::<Vec<_>>();
+                let akhir = potong.pop().unwrap_or(&[]);
+                for c in potong {
+                    kv(&mut l, 3, c);
+                }
+                kv(&mut l, 1, akhir);
+                Self::titik3(&mut l, 11, [sudut.cos(), sudut.sin()]);
+            }
+            EntitasBaru::TeksTengah { tengah, tinggi, sudut, isi } if !isi.is_empty() => {
+                self.kepala(&mut l, "TEXT", lapisan, "AcDbText");
+                Self::titik3(&mut l, 10, e.kiri_teks());
+                a(&mut l, 40, *tinggi);
+                kv(&mut l, 1, &Self::teks_dxf(isi));
+                if sudut.abs() > 1e-12 {
+                    a(&mut l, 50, derajat_normal(sudut.to_degrees()));
+                }
+                kv(&mut l, 72, b"1");
+                Self::titik3(&mut l, 11, *tengah);
+                if !r12 {
+                    kv(&mut l, 100, b"AcDbText");
+                }
+                kv(&mut l, 73, b"2");
+            }
+            EntitasBaru::Isian(v) if v.len() >= 3 => {
+                self.kepala(&mut l, "SOLID", lapisan, "AcDbTrace");
+                // Urutan sudut SOLID 1-2-4-3
+                let (p3, p4) = if v.len() >= 4 { (v[3], v[2]) } else { (v[2], v[2]) };
+                for (k, p) in [(10, v[0]), (11, v[1]), (12, p3), (13, p4)] {
+                    Self::titik3(&mut l, k, p);
+                }
+            }
+            EntitasBaru::Arsir { batas, pola, skala, sudut } => {
+                let def = crate::arsir::pola_bawaan(pola)?;
+                let padat = def.is_empty();
+                self.kepala(&mut l, "HATCH", lapisan, "AcDbHatch");
+                Self::titik3(&mut l, 10, [0.0, 0.0]);
+                normal(&mut l);
+                kv(&mut l, 2, pola.to_uppercase().as_bytes());
+                kv(&mut l, 70, if padat { b"1" } else { b"0" });
+                kv(&mut l, 71, b"0");
+                let jalur: Vec<&Vec<Titik>> = batas.iter().filter(|j| j.len() >= 3).collect();
+                if jalur.is_empty() {
+                    return None;
+                }
+                kv(&mut l, 91, jalur.len().to_string().as_bytes());
+                for j in jalur {
+                    kv(&mut l, 92, b"2");
+                    kv(&mut l, 72, b"0");
+                    kv(&mut l, 73, b"1");
+                    kv(&mut l, 93, j.len().to_string().as_bytes());
+                    for p in j {
+                        a(&mut l, 10, p[0]);
+                        a(&mut l, 20, p[1]);
+                    }
+                    kv(&mut l, 97, b"0");
+                }
+                kv(&mut l, 75, b"0");
+                kv(&mut l, 76, b"1");
+                if !padat {
+                    a(&mut l, 52, derajat_normal(sudut.to_degrees()));
+                    a(&mut l, 41, *skala);
+                    kv(&mut l, 77, b"0");
+                    let garis = crate::arsir::pola_diatur(&def, *skala, *sudut);
+                    kv(&mut l, 78, garis.len().to_string().as_bytes());
+                    for gp in garis {
+                        a(&mut l, 53, derajat_normal(gp.sudut));
+                        a(&mut l, 43, gp.dasar[0]);
+                        a(&mut l, 44, gp.dasar[1]);
+                        a(&mut l, 45, gp.geser[0]);
+                        a(&mut l, 46, gp.geser[1]);
+                        kv(&mut l, 79, gp.putus.len().to_string().as_bytes());
+                        for d in &gp.putus {
+                            a(&mut l, 49, *d);
+                        }
+                    }
+                }
+                kv(&mut l, 98, b"0");
+            }
+            EntitasBaru::Dimensi(d) => return self.tulis_dimensi(d, lapisan, g),
+            EntitasBaru::Leader { simpul, gaya, .. } if simpul.len() >= 2 => {
+                self.kepala(&mut l, "LEADER", lapisan, "AcDbLeader");
+                kv(&mut l, 3, gaya.as_bytes());
+                kv(&mut l, 71, b"1");
+                kv(&mut l, 72, b"0");
+                kv(&mut l, 73, b"3");
+                kv(&mut l, 74, b"0");
+                kv(&mut l, 75, b"0");
+                a(&mut l, 40, 0.0);
+                a(&mut l, 41, 0.0);
+                kv(&mut l, 76, simpul.len().to_string().as_bytes());
+                for p in simpul {
+                    Self::titik3(&mut l, 10, *p);
+                }
+            }
+            EntitasBaru::Sisip { nama, pos, skala, sudut, anggota } => {
+                let kunci = nama.to_uppercase();
+                if !anggota.is_empty() && !self.blok_ditulis.contains(&kunci) {
+                    self.blok_ditulis.insert(kunci.clone());
+                    let dasar = *pos;
+                    self.tambah_blok(nama, false, |t| {
+                        let geser = Ubah::geser(-dasar[0], -dasar[1]);
+                        let mut isi = Vec::new();
+                        for &m in anggota {
+                            let mi = g.info.get(m)?;
+                            let mut s2 = mi.sunting.clone();
+                            s2.hapus = false;
+                            s2.tambah_ubah(&geser);
+                            let lap = t.nama_lapisan(&g.lapisan[mi.lapisan].nama);
+                            let bagian = match &mi.asal {
+                                Asal::Berkas => t.cocokkan(mi.handle, &mi.jenis, mi.urutan).and_then(|b| t.tulis_salinan(b, &s2)),
+                                Asal::Salinan(src) => {
+                                    let a = &g.info[*src];
+                                    t.cocokkan(a.handle, &a.jenis, a.urutan).and_then(|b| t.tulis_salinan(b, &s2))
+                                }
+                                Asal::Baru(e) => t.tulis_baru(e, &lap, &s2, g),
+                            };
+                            isi.extend(bagian?);
+                        }
+                        Some(isi)
+                    })?;
+                } else if !self.nama_blok.contains(&kunci) {
+                    return None; // blok tidak terdefinisi di berkas
+                }
+                self.kepala(&mut l, "INSERT", lapisan, "AcDbBlockReference");
+                kv(&mut l, 2, nama.as_bytes());
+                Self::titik3(&mut l, 10, *pos);
+                a(&mut l, 41, skala[0]);
+                a(&mut l, 42, skala[1]);
+                a(&mut l, 43, 1.0);
+                if sudut.abs() > 1e-12 {
+                    a(&mut l, 50, derajat_normal(sudut.to_degrees()));
+                }
+            }
+            _ => return None,
+        }
+        Some(l)
+    }
+
+    /// DIMENSION beserta blok anonim *D berisi geometrinya.
+    fn tulis_dimensi(&mut self, d: &Dimensi, lapisan: &[u8], g: &Gambar) -> Option<Vec<Vec<u8>>> {
+        let r12 = self.r12();
+        let nama = loop {
+            let n = format!("*D{}", self.nomor_d);
+            self.nomor_d += 1;
+            if !self.nama_blok.contains(&n) {
+                break n;
+            }
+        };
+        self.tambah_blok(&nama, true, |t| {
+            let mut isi = Vec::new();
+            for e in &d.isi {
+                isi.extend(t.tulis_baru(e, b"0", &Suntingan::default(), g)?);
+            }
+            Some(isi)
+        })?;
+        let mut l = Vec::new();
+        let a = |l: &mut Vec<Vec<u8>>, k: i32, v: f64| kv(l, k, &angka_dxf(v));
+        self.kepala(&mut l, "DIMENSION", lapisan, "AcDbDimension");
+        kv(&mut l, 2, nama.as_bytes());
+        Self::titik3(&mut l, 10, d.p10);
+        Self::titik3(&mut l, 11, d.p11);
+        kv(&mut l, 70, (d.jenis as i32 | 32).to_string().as_bytes());
+        kv(&mut l, 3, d.gaya.as_bytes());
+        let sub = |l: &mut Vec<Vec<u8>>, s: &[u8]| {
+            if !r12 {
+                kv(l, 100, s);
+            }
+        };
+        match d.jenis {
+            JenisDimensi::Linear | JenisDimensi::Aligned => {
+                sub(&mut l, b"AcDbAlignedDimension");
+                Self::titik3(&mut l, 13, d.p13);
+                Self::titik3(&mut l, 14, d.p14);
+                if d.jenis == JenisDimensi::Linear {
+                    a(&mut l, 50, derajat_normal(d.sudut.to_degrees()));
+                    sub(&mut l, b"AcDbRotatedDimension");
+                }
+            }
+            JenisDimensi::Diameter | JenisDimensi::JariJari => {
+                sub(&mut l, if d.jenis == JenisDimensi::Diameter { b"AcDbDiametricDimension" } else { b"AcDbRadialDimension" });
+                Self::titik3(&mut l, 15, d.p15);
+                a(&mut l, 40, 0.0);
+            }
+            JenisDimensi::Sudut => {
+                sub(&mut l, b"AcDb3PointAngularDimension");
+                Self::titik3(&mut l, 13, d.p13);
+                Self::titik3(&mut l, 14, d.p14);
+                Self::titik3(&mut l, 15, d.p15);
+            }
+        }
+        Some(l)
+    }
+
     /// Menerapkan suntingan pada potongan baris satu entitas (salinan/baru).
     fn terapkan_pada_baris(&self, l: Vec<Vec<u8>>, jenis: &str, s: &Suntingan) -> Vec<Vec<u8>> {
         if s.kosong() {
@@ -800,7 +1324,7 @@ mod uji {
 
     fn gambar() -> Gambar {
         let mut g = Gambar { sumber: DXF.as_bytes().to_vec(), ..Default::default() };
-        g.lapisan.push(Lapisan { nama: "0".into(), warna: [255; 3], tampil: true });
+        g.lapisan.push(Lapisan { nama: "0".into(), warna: [255; 3], tampil: true, pola: 0 });
         for (i, (h, j, geo)) in [
             (0x2A, "LINE", Geo::Simpul { v: vec![([0.0, 0.0], 0.0), ([10.0, 0.0], 0.0)], tutup: false }),
             (0x2B, "CIRCLE", Geo::Lingkaran { pusat: [5.0, 5.0], r: 2.0, awal: 0.0, akhir: std::f64::consts::TAU }),

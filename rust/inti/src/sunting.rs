@@ -2,6 +2,7 @@
 //! ubah jari-jari — beserta urungkan/ulangi. Perubahan dicatat per entitas lalu ditambal
 //! ke DXF asli saat disimpan (lihat `tambal`).
 
+use crate::anotasi::Dimensi;
 use crate::gambar::{lintasan_bulge, Bentuk, Gambar, Geo, InfoEntitas, Objek, Titik};
 use crate::geometri::{ubah_busur, Ubah};
 use std::f64::consts::TAU;
@@ -16,13 +17,15 @@ pub struct Suntingan {
     pub simpul: Option<Vec<Titik>>,
     /// Jari-jari akhir (CIRCLE/ARC) setelah diubah lewat grip.
     pub jari: Option<f64>,
+    /// Jenis garis (kode 6) yang diatur di TELISIK; "BYLAYER" untuk mengikuti lapisan.
+    pub jenis_garis: Option<String>,
 }
 
 impl Suntingan {
     pub fn kosong(&self) -> bool {
-        !self.hapus && self.ubah.satuan_kah() && self.simpul.is_none() && self.jari.is_none()
+        !self.hapus && self.ubah.satuan_kah() && self.simpul.is_none() && self.jari.is_none() && self.jenis_garis.is_none()
     }
-    fn tambah_ubah(&mut self, m: &Ubah) {
+    pub(crate) fn tambah_ubah(&mut self, m: &Ubah) {
         self.ubah = m.gabung(&self.ubah);
         if let Some(s) = &mut self.simpul {
             s.iter_mut().for_each(|p| *p = m.titik(*p));
@@ -52,6 +55,20 @@ pub enum EntitasBaru {
     Lingkaran { pusat: Titik, r: f64 },
     Busur { pusat: Titik, r: f64, awal: f64, akhir: f64 },
     Teks { pos: Titik, tinggi: f64, sudut: f64, isi: String },
+    /// `mayor`: vektor sumbu mayor dari pusat; `awal`/`akhir`: parameter elips (radian).
+    Elips { pusat: Titik, mayor: Titik, rasio: f64, awal: f64, akhir: f64 },
+    /// Spline derajat 3 (atau lebih rendah bila titiknya sedikit) dengan titik kendali.
+    Spline { kendali: Vec<Titik> },
+    MTeks { pos: Titik, tinggi: f64, lebar: f64, sudut: f64, isi: String },
+    /// TEXT rata tengah (kode 72/73) di titik `tengah`.
+    TeksTengah { tengah: Titik, tinggi: f64, sudut: f64, isi: String },
+    /// SOLID 3 atau 4 sudut (urutan keliling).
+    Isian(Vec<Titik>),
+    Arsir { batas: Vec<Vec<Titik>>, pola: String, skala: f64, sudut: f64 },
+    Dimensi(Box<Dimensi>),
+    Leader { simpul: Vec<Titik>, panah: f64, gaya: String },
+    /// INSERT; `anggota`: entitas (indeks `Gambar::info`) yang menjadi isi blok baru buatan TELISIK.
+    Sisip { nama: String, pos: Titik, skala: [f64; 2], sudut: f64, anggota: Vec<usize> },
 }
 
 impl EntitasBaru {
@@ -61,8 +78,20 @@ impl EntitasBaru {
             EntitasBaru::Polyline { .. } => "LWPOLYLINE",
             EntitasBaru::Lingkaran { .. } => "CIRCLE",
             EntitasBaru::Busur { .. } => "ARC",
-            EntitasBaru::Teks { .. } => "TEXT",
+            EntitasBaru::Teks { .. } | EntitasBaru::TeksTengah { .. } => "TEXT",
+            EntitasBaru::Elips { .. } => "ELLIPSE",
+            EntitasBaru::Spline { .. } => "SPLINE",
+            EntitasBaru::MTeks { .. } => "MTEXT",
+            EntitasBaru::Isian(_) => "SOLID",
+            EntitasBaru::Arsir { .. } => "HATCH",
+            EntitasBaru::Dimensi(_) => "DIMENSION",
+            EntitasBaru::Leader { .. } => "LEADER",
+            EntitasBaru::Sisip { .. } => "INSERT",
         }
+    }
+    /// Entitas sederhana: suntingannya diterapkan lewat tambal biasa (grip simpul/jari-jari).
+    pub fn sederhana(&self) -> bool {
+        matches!(self, EntitasBaru::Garis(..) | EntitasBaru::Polyline { .. } | EntitasBaru::Lingkaran { .. } | EntitasBaru::Busur { .. } | EntitasBaru::Teks { .. })
     }
     fn geo(&self) -> Geo {
         match self {
@@ -70,15 +99,119 @@ impl EntitasBaru {
             EntitasBaru::Polyline { simpul, tutup } => Geo::Simpul { v: simpul.iter().map(|p| (*p, 0.0)).collect(), tutup: *tutup },
             EntitasBaru::Lingkaran { pusat, r } => Geo::Lingkaran { pusat: *pusat, r: *r, awal: 0.0, akhir: TAU },
             EntitasBaru::Busur { pusat, r, awal, akhir } => Geo::Lingkaran { pusat: *pusat, r: *r, awal: *awal, akhir: *akhir },
-            EntitasBaru::Teks { pos, .. } => Geo::Sisip(*pos),
+            EntitasBaru::Teks { pos, .. } | EntitasBaru::MTeks { pos, .. } | EntitasBaru::Sisip { pos, .. } => Geo::Sisip(*pos),
+            EntitasBaru::TeksTengah { tengah, .. } => Geo::Sisip(*tengah),
+            EntitasBaru::Elips { pusat, .. } => Geo::Sisip(*pusat),
+            EntitasBaru::Spline { kendali: v } | EntitasBaru::Isian(v) | EntitasBaru::Leader { simpul: v, .. } => v.first().map(|p| Geo::Sisip(*p)).unwrap_or(Geo::Lain),
+            EntitasBaru::Arsir { batas, .. } => batas.first().and_then(|l| l.first()).map(|p| Geo::Sisip(*p)).unwrap_or(Geo::Lain),
+            EntitasBaru::Dimensi(d) => Geo::Sisip(d.p11),
         }
     }
-    fn bentuk(&self) -> Bentuk {
+    /// Bentuk tampil (INSERT dibentuk dari `Gambar::blok`, lihat `tambah_satu`).
+    pub fn bentuk(&self) -> Vec<Bentuk> {
         match self {
-            EntitasBaru::Teks { pos, tinggi, sudut, isi } => Bentuk::Teks { pos: *pos, tinggi: *tinggi, sudut: *sudut, isi: isi.clone() },
-            lain => bentuk_geo(lain.jenis(), &lain.geo()).expect("bentuk dasar"),
+            EntitasBaru::Teks { pos, tinggi, sudut, isi } => vec![Bentuk::Teks { pos: *pos, tinggi: *tinggi, sudut: *sudut, isi: isi.clone() }],
+            EntitasBaru::MTeks { pos, tinggi, sudut, isi, .. } => vec![Bentuk::Teks { pos: *pos, tinggi: *tinggi, sudut: *sudut, isi: isi.clone() }],
+            EntitasBaru::TeksTengah { tinggi, sudut, isi, .. } => {
+                vec![Bentuk::Teks { pos: self.kiri_teks(), tinggi: *tinggi, sudut: *sudut, isi: crate::gambar::kode_persen(isi) }]
+            }
+            EntitasBaru::Elips { pusat, mayor, rasio, awal, akhir } => vec![Bentuk::Lintasan { titik: crate::gambar::titik_elips(*pusat, *mayor, *rasio, *awal, *akhir), tutup: false }],
+            EntitasBaru::Spline { kendali } => vec![Bentuk::Lintasan { titik: spline_titik(kendali), tutup: false }],
+            EntitasBaru::Isian(v) => vec![Bentuk::Isian(v.clone())],
+            EntitasBaru::Arsir { batas, pola, skala, sudut } => {
+                let def = crate::arsir::pola_bawaan(pola).unwrap_or_default();
+                crate::arsir::bentuk(batas, &crate::arsir::pola_diatur(&def, *skala, *sudut), def.is_empty())
+            }
+            EntitasBaru::Dimensi(d) => d.isi.iter().flat_map(|e| e.bentuk()).collect(),
+            EntitasBaru::Leader { simpul, panah, .. } => {
+                let mut b = vec![Bentuk::Lintasan { titik: simpul.clone(), tutup: false }];
+                if simpul.len() >= 2 {
+                    let arah = [simpul[0][0] - simpul[1][0], simpul[0][1] - simpul[1][1]];
+                    b.extend(crate::anotasi::panah(simpul[0], arah, *panah).bentuk());
+                }
+                b
+            }
+            EntitasBaru::Sisip { .. } => Vec::new(),
+            lain => vec![bentuk_geo(lain.jenis(), &lain.geo()).expect("bentuk dasar")],
         }
     }
+    /// Titik sisip kiri bawah perkiraan untuk TEXT rata tengah (lebar huruf ≈ 0,6 tinggi).
+    pub fn kiri_teks(&self) -> Titik {
+        let EntitasBaru::TeksTengah { tengah, tinggi, sudut, isi } = self else { return [0.0; 2] };
+        let lebar = crate::gambar::kode_persen(isi).chars().count() as f64 * 0.6 * tinggi;
+        let (s, c) = sudut.sin_cos();
+        [tengah[0] - c * lebar / 2.0 + s * tinggi / 2.0, tengah[1] - s * lebar / 2.0 - c * tinggi / 2.0]
+    }
+    /// Salinan yang diubah dengan `u` (untuk entitas tidak sederhana dan isi blok).
+    pub fn diubah(&self, u: &Ubah) -> EntitasBaru {
+        let t = |p: &Titik| u.titik(*p);
+        let k = u.faktor();
+        match self {
+            EntitasBaru::Garis(p, q) => EntitasBaru::Garis(t(p), t(q)),
+            EntitasBaru::Polyline { simpul, tutup } => EntitasBaru::Polyline { simpul: simpul.iter().map(t).collect(), tutup: *tutup },
+            EntitasBaru::Lingkaran { pusat, r } => EntitasBaru::Lingkaran { pusat: t(pusat), r: r * k },
+            EntitasBaru::Busur { pusat, r, awal, akhir } => match ubah_busur(u, *pusat, *r, *awal, *akhir) {
+                Bentuk::Busur { pusat, r, awal, akhir } => EntitasBaru::Busur { pusat, r, awal, akhir },
+                _ => self.clone(),
+            },
+            EntitasBaru::Teks { pos, tinggi, sudut, isi } => EntitasBaru::Teks { pos: t(pos), tinggi: tinggi * k, sudut: u.arah(*sudut), isi: isi.clone() },
+            EntitasBaru::TeksTengah { tengah, tinggi, sudut, isi } => EntitasBaru::TeksTengah { tengah: t(tengah), tinggi: tinggi * k, sudut: u.arah(*sudut), isi: isi.clone() },
+            EntitasBaru::MTeks { pos, tinggi, lebar, sudut, isi } => EntitasBaru::MTeks { pos: t(pos), tinggi: tinggi * k, lebar: lebar * k, sudut: u.arah(*sudut), isi: isi.clone() },
+            EntitasBaru::Elips { pusat, mayor, rasio, awal, akhir } => {
+                let (a, z) = if u.cermin_kah() { ((-akhir).rem_euclid(TAU), (-awal).rem_euclid(TAU)) } else { (*awal, *akhir) };
+                EntitasBaru::Elips { pusat: t(pusat), mayor: u.vektor(*mayor), rasio: *rasio, awal: a, akhir: z }
+            }
+            EntitasBaru::Spline { kendali } => EntitasBaru::Spline { kendali: kendali.iter().map(t).collect() },
+            EntitasBaru::Isian(v) => EntitasBaru::Isian(v.iter().map(t).collect()),
+            EntitasBaru::Arsir { batas, pola, skala, sudut } => {
+                EntitasBaru::Arsir { batas: batas.iter().map(|l| l.iter().map(t).collect()).collect(), pola: pola.clone(), skala: skala * k, sudut: u.arah(*sudut) }
+            }
+            EntitasBaru::Dimensi(d) => EntitasBaru::Dimensi(Box::new(Dimensi {
+                p10: t(&d.p10),
+                p11: t(&d.p11),
+                p13: t(&d.p13),
+                p14: t(&d.p14),
+                p15: t(&d.p15),
+                sudut: u.arah(d.sudut),
+                isi: d.isi.iter().map(|e| e.diubah(u)).collect(),
+                ..(**d).clone()
+            })),
+            EntitasBaru::Leader { simpul, panah, gaya } => EntitasBaru::Leader { simpul: simpul.iter().map(t).collect(), panah: panah * k, gaya: gaya.clone() },
+            EntitasBaru::Sisip { nama, pos, skala, sudut, anggota } => {
+                let (s, c) = sudut.sin_cos();
+                let x = u.vektor([c * skala[0], s * skala[0]]);
+                let y = u.vektor([-s * skala[1], c * skala[1]]);
+                let silang = x[0] * y[1] - x[1] * y[0];
+                let sy = if silang < 0.0 { -1.0 } else { 1.0 } * y[0].hypot(y[1]);
+                EntitasBaru::Sisip { nama: nama.clone(), pos: t(pos), skala: [x[0].hypot(x[1]), sy], sudut: x[1].atan2(x[0]), anggota: anggota.clone() }
+            }
+        }
+    }
+}
+
+/// Jenis garis entitas `i` tanpa langkah urungkan sendiri (dipakai di dalam langkah lain).
+pub fn atur_garis(g: &mut Gambar, i: usize, nama: &str) {
+    let pola = if nama.eq_ignore_ascii_case("BYLAYER") { g.lapisan[g.info[i].lapisan].pola } else { g.indeks_pola(nama) };
+    g.info[i].sunting.jenis_garis = Some(nama.to_string());
+    for o in g.info[i].objek.clone() {
+        g.objek[o].pola = pola;
+    }
+}
+
+/// Titik kurva spline seragam terjepit dari titik kendali.
+pub fn spline_titik(kendali: &[Titik]) -> Vec<Titik> {
+    let (p, simpul) = spline_simpul(kendali.len());
+    crate::gambar::kurva_nurbs(p, kendali, &simpul, &[])
+}
+
+/// Derajat dan vektor simpul (knot) spline terjepit seragam untuk `n` titik kendali.
+pub fn spline_simpul(n: usize) -> (usize, Vec<f64>) {
+    let p = n.saturating_sub(1).clamp(1, 3);
+    let dalam = n.saturating_sub(p + 1);
+    let mut k = vec![0.0; p + 1];
+    k.extend((1..=dalam).map(|i| i as f64 / (dalam + 1) as f64));
+    k.extend(std::iter::repeat_n(1.0, p + 1));
+    (p, k)
 }
 
 /// Geometri dasar setelah suntingan diterapkan.
@@ -321,23 +454,40 @@ fn salin_satu(g: &mut Gambar, entitas: &[usize], m: &Ubah) -> Vec<usize> {
 }
 
 fn tambah_satu(g: &mut Gambar, e: EntitasBaru, lapisan: usize) -> usize {
-    {
-        let k = g.info.len();
-        let warna = g.lapisan[lapisan].warna;
-        g.objek.push(Objek { bentuk: e.bentuk(), lapisan, warna, entitas: k as u32 });
-        g.info.push(InfoEntitas {
-            handle: 0,
-            jenis: e.jenis().into(),
-            lapisan,
-            urutan: usize::MAX,
-            objek: g.objek.len() - 1..g.objek.len(),
-            geo: e.geo(),
-            asal: Asal::Baru(e),
-            sunting: Suntingan::default(),
-            ruang_kertas: false,
-        });
-        k
+    let k = g.info.len();
+    let warna = g.lapisan[lapisan].warna;
+    let pola = g.lapisan[lapisan].pola;
+    let mulai = g.objek.len();
+    if let EntitasBaru::Sisip { nama, pos, skala, sudut, .. } = &e {
+        // Isi blok dari definisinya (koordinat lokal), lapisan "0" ikut lapisan sisipan
+        let u = crate::gambar::ubah_insert(*pos, skala[0], skala[1], *sudut, [0.0, 0.0]);
+        let nol = g.lapisan.iter().position(|l| l.nama == "0");
+        let isi: Vec<Objek> = g.blok.get(&nama.to_uppercase()).map(|b| b.objek.clone()).unwrap_or_default();
+        g.objek.extend(isi.into_iter().map(|o| {
+            let ikut = Some(o.lapisan) == nol;
+            Objek {
+                bentuk: o.bentuk.diubah(&u),
+                lapisan: if ikut { lapisan } else { o.lapisan },
+                warna: if ikut { warna } else { o.warna },
+                entitas: k as u32,
+                pola: if ikut { pola } else { o.pola },
+            }
+        }));
+    } else {
+        g.objek.extend(e.bentuk().into_iter().map(|bentuk| Objek { bentuk, lapisan, warna, entitas: k as u32, pola }));
     }
+    g.info.push(InfoEntitas {
+        handle: 0,
+        jenis: e.jenis().into(),
+        lapisan,
+        urutan: usize::MAX,
+        objek: mulai..g.objek.len(),
+        geo: e.geo(),
+        asal: Asal::Baru(e),
+        sunting: Suntingan::default(),
+        ruang_kertas: false,
+    });
+    k
 }
 
 impl Riwayat {
@@ -345,6 +495,40 @@ impl Riwayat {
     pub fn tambah(&mut self, g: &mut Gambar, nama: &str, e: EntitasBaru, lapisan: usize) -> usize {
         self.mulai(g, nama, &[]);
         tambah_satu(g, e, lapisan)
+    }
+
+    /// Beberapa entitas baru sekaligus (mis. leader + teksnya), satu langkah urungkan.
+    pub fn tambah_banyak(&mut self, g: &mut Gambar, nama: &str, daftar: Vec<(EntitasBaru, usize)>) -> Vec<usize> {
+        self.mulai(g, nama, &[]);
+        daftar.into_iter().map(|(e, l)| tambah_satu(g, e, l)).collect()
+    }
+
+    /// Atur jenis garis entitas ("BYLAYER" untuk mengikuti lapisan).
+    pub fn atur_jenis_garis(&mut self, g: &mut Gambar, entitas: &[usize], nama: &str) {
+        self.mulai(g, "Jenis garis", entitas);
+        for &i in entitas {
+            atur_garis(g, i, nama);
+        }
+    }
+
+    /// Blok baru dari entitas terpilih: entitasnya dihapus dan diganti satu INSERT di `dasar`.
+    pub fn buat_blok(&mut self, g: &mut Gambar, nama: &str, entitas: &[usize], dasar: Titik, lapisan: usize) -> usize {
+        self.mulai(g, "Buat blok", entitas);
+        let geser = Ubah::geser(-dasar[0], -dasar[1]);
+        let objek: Vec<Objek> = entitas
+            .iter()
+            .flat_map(|&i| g.objek[g.info[i].objek.clone()].to_vec())
+            .map(|mut o| {
+                o.bentuk = o.bentuk.diubah(&geser);
+                o
+            })
+            .collect();
+        for &i in entitas {
+            g.info[i].sunting.hapus = true;
+        }
+        let k = g.info.len();
+        g.blok.insert(nama.to_uppercase(), crate::gambar::BlokDef { nama: nama.to_string(), objek, dari: Some(k) });
+        tambah_satu(g, EntitasBaru::Sisip { nama: nama.to_string(), pos: dasar, skala: [1.0, 1.0], sudut: 0.0, anggota: entitas.to_vec() }, lapisan)
     }
 
     /// Geser satu simpul LINE/LWPOLYLINE ke titik baru.
@@ -403,7 +587,7 @@ mod uji {
 
     fn gambar_garis() -> Gambar {
         let mut g = Gambar::default();
-        g.lapisan.push(Lapisan { nama: "0".into(), warna: [255, 255, 255], tampil: true });
+        g.lapisan.push(Lapisan { nama: "0".into(), warna: [255, 255, 255], tampil: true, pola: 0 });
         g
     }
 

@@ -1,5 +1,5 @@
 //! telisik-cek (Rust): membaca berkas DXF/DWG dan mencetak ringkasan; kode keluar 1 bila gagal.
-//! Pemakaian: telisik-cek <berkas.dwg|dxf> | --lisensi | --uji-simpan|--uji-r3 <masuk> <keluar.dxf> | --pdf <masuk> <keluar.pdf>
+//! Pemakaian: telisik-cek <berkas.dwg|dxf> | --lisensi | --uji-simpan|--uji-r3|--uji-r4 <masuk> <keluar.dxf> | --pdf <masuk> <keluar.pdf>
 
 use std::process::ExitCode;
 use std::time::Instant;
@@ -36,6 +36,9 @@ fn main() -> ExitCode {
     if jalur == "--uji-r3" {
         return uji_r3();
     }
+    if jalur == "--uji-r4" {
+        return uji_r4();
+    }
     let mulai = Instant::now();
     match inti::baca(jalur.as_ref()) {
         Ok(g) => {
@@ -52,6 +55,11 @@ fn main() -> ExitCode {
             if let Some((a, z)) = g.batas() {
                 println!("batas tampil: x {:.2}..{:.2}  y {:.2}..{:.2}", a[0], z[0], a[1], z[1]);
             }
+            let mut per_jenis: std::collections::BTreeMap<&str, usize> = Default::default();
+            for i in g.info.iter().filter(|i| !i.ruang_kertas) {
+                *per_jenis.entry(if i.jenis.is_empty() { "?" } else { i.jenis.as_str() }).or_default() += 1;
+            }
+            println!("per jenis: {}", per_jenis.iter().map(|(j, n)| format!("{j} {n}")).collect::<Vec<_>>().join(", "));
             let mut d: Vec<_> = g.dilewati.iter().collect();
             d.sort_by(|a, b| b.1.cmp(a.1));
             for (jenis, n) in d {
@@ -209,4 +217,119 @@ fn uji_r3() -> ExitCode {
         lolos &= ok;
     }
     if lolos { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}
+
+/// Uji gambar lanjutan R4 lewat simpan DXF: elips, spline, mtext, arsir, dimensi, leader,
+/// blok buat + sisip, jenis garis; hasilnya dibaca ulang dan dihitung per jenis.
+fn uji_r4() -> ExitCode {
+    use inti::anotasi;
+    use inti::sunting::{EntitasBaru, Riwayat};
+    let a: Vec<_> = std::env::args_os().skip(2).collect();
+    let [masuk, keluar] = &a[..] else {
+        eprintln!("pakai: telisik-cek --uji-r4 <masuk> <keluar.dxf>");
+        return ExitCode::from(2);
+    };
+    let mut g = match inti::baca(masuk.as_ref()) {
+        Ok(g) => g,
+        Err(e) => {
+            println!("baca gagal: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let n0 = g.entitas;
+    let (a0, _) = g.batas().unwrap_or_default();
+    let b = [a0[0] - 2000.0, a0[1] - 2000.0];
+    let t = |x: f64, y: f64| [b[0] + x, b[1] + y];
+    let gaya = anotasi::GayaDimensi { teks: 2.5, panah: 2.5, ofset: 1.0, lebih: 1.25, celah: 0.6, desimal: 0, ..g.gaya_dim.clone() };
+    let mut r = Riwayat::default();
+    let daftar = vec![
+        EntitasBaru::Elips { pusat: t(0.0, 0.0), mayor: [40.0, 0.0], rasio: 0.5, awal: 0.0, akhir: std::f64::consts::TAU },
+        EntitasBaru::Spline { kendali: vec![t(0.0, 50.0), t(20.0, 80.0), t(40.0, 50.0), t(60.0, 80.0)] },
+        EntitasBaru::MTeks { pos: t(0.0, 120.0), tinggi: 5.0, lebar: 100.0, sudut: 0.0, isi: "Baris satu\nBaris dua".into() },
+        EntitasBaru::Arsir { batas: vec![vec![t(100.0, 0.0), t(150.0, 0.0), t(150.0, 50.0), t(100.0, 50.0)]], pola: "ANSI31".into(), skala: 1.0, sudut: 0.0 },
+        EntitasBaru::Arsir { batas: vec![vec![t(200.0, 0.0), t(250.0, 0.0), t(225.0, 40.0)]], pola: "SOLID".into(), skala: 1.0, sudut: 0.0 },
+        EntitasBaru::Dimensi(Box::new(anotasi::linear(t(0.0, 200.0), t(100.0, 200.0), t(50.0, 190.0), Some(0.0), &gaya).unwrap())),
+        EntitasBaru::Dimensi(Box::new(anotasi::linear(t(0.0, 250.0), t(30.0, 290.0), t(0.0, 300.0), None, &gaya).unwrap())),
+        EntitasBaru::Dimensi(Box::new(anotasi::jari_jari(t(200.0, 200.0), 20.0, t(220.0, 220.0), &gaya).unwrap())),
+        EntitasBaru::Dimensi(Box::new(anotasi::diameter(t(300.0, 200.0), 20.0, t(320.0, 200.0), &gaya).unwrap())),
+        EntitasBaru::Dimensi(Box::new(anotasi::sudut(t(400.0, 200.0), t(450.0, 200.0), t(400.0, 250.0), t(430.0, 230.0), &gaya).unwrap())),
+        EntitasBaru::Leader { simpul: vec![t(500.0, 200.0), t(520.0, 230.0), t(540.0, 230.0)], panah: 2.5, gaya: gaya.nama.clone() },
+    ];
+    let jml = daftar.len();
+    r.tambah_banyak(&mut g, "uji R4", daftar.into_iter().map(|e| (e, 0)).collect());
+    // Blok buat dari dua garis baru, lalu disalin (sisipan kedua blok yang sama)
+    let l1 = r.tambah(&mut g, "garis", EntitasBaru::Garis(t(600.0, 0.0), t(650.0, 0.0)), 0);
+    let l2 = r.tambah(&mut g, "garis", EntitasBaru::Garis(t(600.0, 0.0), t(600.0, 50.0)), 0);
+    let ins = r.buat_blok(&mut g, "TELISIK_UJI", &[l1, l2], t(600.0, 0.0), 0);
+    r.salin(&mut g, "salin", &[ins], &inti::geometri::Ubah::geser(100.0, 0.0));
+    // Sisip blok berkas bila ada
+    let blok_berkas = g.blok_tersedia().into_iter().find(|n| n != "TELISIK_UJI");
+    if let Some(nama) = &blok_berkas {
+        r.tambah(&mut g, "sisip", EntitasBaru::Sisip { nama: nama.clone(), pos: t(800.0, 0.0), skala: [1.0, 1.0], sudut: 0.3, anggota: vec![] }, 0);
+    }
+    // Jenis garis pada garis baru (bila berkas punya jenis garis selain utuh)
+    let garis_putus = g.jenis_garis.iter().find(|(_, d)| d.len() >= 2).map(|(n, _)| n.clone());
+    if let Some(nama) = &garis_putus {
+        let l3 = r.tambah(&mut g, "garis", EntitasBaru::Garis(t(0.0, 400.0), t(200.0, 400.0)), 0);
+        r.atur_jenis_garis(&mut g, &[l3], nama);
+    }
+    let h = match inti::tambal::tambal(&g) {
+        Ok(h) => h,
+        Err(e) => {
+            println!("tambal gagal: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    if let Err(e) = std::fs::write(keluar, &h.isi) {
+        println!("tulis gagal: {e}");
+        return ExitCode::FAILURE;
+    }
+    println!("ditambah {} | gagal {:?}", h.ditambah, h.gagal);
+    let g2 = match inti::baca(keluar.as_ref()) {
+        Ok(g2) => g2,
+        Err(e) => {
+            println!("baca ulang gagal: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let r12 = String::from_utf8_lossy(&g.sumber).contains("AC1009") || !String::from_utf8_lossy(&g.sumber).contains("$ACADVER");
+    let hitung = |j: &str| g2.info.iter().filter(|i| i.jenis == j).count() - g.info.iter().filter(|i| i.jenis == j && matches!(i.asal, inti::sunting::Asal::Berkas)).count();
+    let dim_objek = g2.info.iter().filter(|i| i.jenis == "DIMENSION").rev().take(5).all(|i| !i.objek.is_empty());
+    let sisip_uji = g2.info.iter().filter(|i| i.jenis == "INSERT" && !i.objek.is_empty()).count();
+    let mut cek: Vec<(String, bool)> = vec![
+        ("tanpa gagal".into(), h.gagal.is_empty()),
+        // DXF R12: dimensi ditulis sebagai bentuk dasarnya (crate `dxf` tidak membaca DIMENSION R12)
+        ("5 dimensi baru, masing-masing ada isinya".into(), r12 || (hitung("DIMENSION") == 5 && dim_objek)),
+        ("blok TELISIK_UJI terbaca".into(), g2.blok.contains_key("TELISIK_UJI") && g2.blok["TELISIK_UJI"].objek.len() == 2),
+        (format!("sisipan tampil ({sisip_uji})"), sisip_uji >= 2),
+    ];
+    if r12 {
+        cek.push(("R12: jumlah entitas bertambah".into(), g2.entitas > n0 + jml));
+    } else {
+        for (j, n) in [("ELLIPSE", 1), ("SPLINE", 1), ("MTEXT", 1), ("HATCH", 2), ("LEADER", 1)] {
+            cek.push((format!("{j} +{n}"), hitung(j) == n));
+        }
+    }
+    if let Some(nama) = &garis_putus {
+        let ada = g2.info.iter().any(|i| i.jenis == "LINE" && g2.objek[i.objek.clone()].iter().any(|o| o.pola != 0) && i.geo_kini_y().is_some_and(|y| (y - b[1] - 400.0).abs() < 1e-6));
+        cek.push((format!("jenis garis {nama} tersimpan"), ada));
+    }
+    let mut lolos = true;
+    for (nama, ok) in cek {
+        println!("{} {nama}", if ok { "LOLOS" } else { "GAGAL" });
+        lolos &= ok;
+    }
+    if lolos { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}
+
+trait YAwal {
+    fn geo_kini_y(&self) -> Option<f64>;
+}
+impl YAwal for inti::gambar::InfoEntitas {
+    fn geo_kini_y(&self) -> Option<f64> {
+        match &self.geo {
+            inti::gambar::Geo::Simpul { v, .. } => v.first().map(|p| p.0[1]),
+            _ => None,
+        }
+    }
 }

@@ -66,12 +66,14 @@ struct Aplikasi {
     boleh_tutup: bool,
 }
 
-const ALAT: [(&str, &[Alat]); 5] = [
+const ALAT: [(&str, &[Alat]); 7] = [
     ("Navigasi", &[Alat::Pilih, Alat::Geser, Alat::Zoom]),
     ("Ukur", &[Alat::Meteran, Alat::Luas, Alat::Koordinat, Alat::JariJari, Alat::Diameter, Alat::Sudut, Alat::PanjangBusur]),
     ("Gambar", &[Alat::Garis, Alat::Polyline, Alat::Persegi, Alat::Lingkaran, Alat::Busur, Alat::Teks]),
     ("Ubah", &[Alat::Pindah, Alat::Salin, Alat::Putar, Alat::Skala, Alat::Cermin]),
     ("Ubah lanjut", &[Alat::Offset, Alat::Trim, Alat::Extend, Alat::Fillet, Alat::Chamfer, Alat::Break, Alat::Array, Alat::Stretch, Alat::Join, Alat::Explode]),
+    ("Gambar lanjut", &[Alat::Poligon, Alat::Elips, Alat::Spline, Alat::MTeks, Alat::Arsir, Alat::Leader, Alat::Blok, Alat::Sisip]),
+    ("Dimensi", &[Alat::DimLinear, Alat::DimAligned, Alat::DimSudut, Alat::DimJari, Alat::DimDiameter]),
 ];
 
 impl Aplikasi {
@@ -322,6 +324,21 @@ impl Aplikasi {
                         ui.selectable_value(&mut self.kanvas.lapisan_aktif, i, &l.nama);
                     }
                 });
+                ui.label("Jenis garis:");
+                let mut pilih = self.kanvas.jenis_garis_aktif.clone();
+                egui::ComboBox::from_id_salt("jenis_garis").selected_text(pilih.clone()).show_ui(ui, |ui| {
+                    ui.selectable_value(&mut pilih, "BYLAYER".to_string(), "BYLAYER (ikut lapisan)");
+                    for (n, _) in &d.gambar.jenis_garis {
+                        if !n.eq_ignore_ascii_case("BYLAYER") && !n.eq_ignore_ascii_case("BYBLOCK") {
+                            ui.selectable_value(&mut pilih, n.clone(), n);
+                        }
+                    }
+                });
+                self.kanvas.jenis_garis_aktif = pilih;
+                let bisa = !self.kanvas.pilihan.is_empty() && self.lisensi;
+                if ui.add_enabled(bisa, egui::Button::new("→ pilihan")).on_hover_text("Terapkan jenis garis ke objek terpilih").clicked() {
+                    self.kanvas.terapkan_jenis_garis = true;
+                }
             }
         });
     }
@@ -451,6 +468,9 @@ impl Aplikasi {
                         ("Tangkap titik / Grid / Ortho / Snap / Polar", "F3 / F7 / F8 / F9 / F10"),
                         ("Geser tampilan", "seret roda tetikus"),
                         ("Titik tepat", "x,y · @dx,dy · @jarak<sudut · jarak (ke arah kursor)"),
+                        ("Arsir: ganti pola / skala", "ketik ANSI31, ANSI37, SOLID, … / angka lalu Enter"),
+                        ("Poligon: jumlah sisi", "ketik angka sebelum klik pusat"),
+                        ("MText / teks leader: selesai", "Ctrl+Enter"),
                     ] {
                         ui.label(n);
                         ui.label(k);
@@ -673,6 +693,11 @@ impl eframe::App for Aplikasi {
         if let Some(d) = &mut self.dimuat {
             self.kanvas.dialog_teks(&ctx, d);
             self.kanvas.dialog_array(&ctx, d);
+            self.kanvas.dialog_mteks(&ctx, d);
+            self.kanvas.dialog_blok(&ctx, d);
+            if std::mem::take(&mut self.kanvas.terapkan_jenis_garis) {
+                self.kanvas.jenis_garis_pilihan(d);
+            }
         }
         self.jendela(&ctx);
     }
