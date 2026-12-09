@@ -3,12 +3,15 @@
 //! Blok, dimensi, dan susunan (array) INSERT diuraikan menjadi bentuk dasar di ruang model.
 
 use std::collections::HashMap;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use dxf::entities::{Entity, EntityType};
 use dxf::{Block, Drawing};
 
+use crate::geometri::{ubah_busur, Ubah};
+use crate::sunting::{Asal, Suntingan};
 use crate::warna::aci_ke_rgb;
 
 pub type Titik = [f64; 2];
@@ -30,6 +33,43 @@ pub struct Objek {
     pub bentuk: Bentuk,
     pub lapisan: usize,
     pub warna: [u8; 3],
+    /// Indeks entitas tingkat atas pemiliknya di `Gambar::info`.
+    pub entitas: u32,
+}
+
+/// Geometri dasar entitas (koordinat dunia saat dibaca), untuk grip dan suntingan.
+#[derive(Clone, Debug)]
+pub enum Geo {
+    /// LINE (2 simpul) dan LWPOLYLINE: simpul dengan tonjolan (bulge).
+    Simpul { v: Vec<(Titik, f64)>, tutup: bool },
+    /// CIRCLE dan ARC; sudut radian.
+    Lingkaran { pusat: Titik, r: f64, awal: f64, akhir: f64 },
+    /// Titik sisip (teks, INSERT, titik, pusat elips).
+    Sisip(Titik),
+    Lain,
+}
+
+/// Satu entitas tingkat atas: penanda di berkas, objek tampilnya, dan suntingannya.
+#[derive(Clone, Debug)]
+pub struct InfoEntitas {
+    /// Kode 5; 0 bila tidak ada.
+    pub handle: u64,
+    /// Nama jenis DXF (LINE, LWPOLYLINE, ...).
+    pub jenis: String,
+    pub lapisan: usize,
+    /// Urutan di bagian ENTITIES (usize::MAX untuk entitas baru/salinan).
+    pub urutan: usize,
+    pub objek: Range<usize>,
+    pub geo: Geo,
+    pub asal: Asal,
+    pub sunting: Suntingan,
+    pub ruang_kertas: bool,
+}
+
+impl InfoEntitas {
+    pub fn tampil(&self) -> bool {
+        !self.ruang_kertas && !self.sunting.hapus
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -49,6 +89,12 @@ pub struct Gambar {
     pub dilewati: HashMap<String, usize>,
     pub ruang_kertas: usize,
     pub jenis: String,
+    /// Entitas tingkat atas, berindeks sama dengan `Objek::entitas`.
+    pub info: Vec<InfoEntitas>,
+    /// Isi DXF sumber (hasil konversi bila DWG), untuk ditambal saat disimpan.
+    pub sumber: Vec<u8>,
+    /// $INSUNITS (0 = tanpa satuan, 4 = mm, 5 = cm, 6 = m).
+    pub satuan: i32,
 }
 
 impl Gambar {
@@ -160,7 +206,9 @@ fn baca_dxf(jalur: &Path) -> Result<Gambar, String> {
         hasil => hasil,
     }
     .map_err(|e| format!("DXF tidak dapat dibaca: {e}"))?;
-    let mut p = Penyusun { g: Gambar::default(), indeks_lapisan: HashMap::new(), blok: HashMap::new() };
+    let mut p = Penyusun { g: Gambar::default(), indeks_lapisan: HashMap::new(), blok: HashMap::new(), kini: 0 };
+    p.g.sumber = std::fs::read(jalur).map_err(|e| format!("DXF tidak dapat dibaca: {e}"))?;
+    p.g.satuan = d.header.default_drawing_units as i32;
     for l in d.layers() {
         let warna = l.color.index().map(aci_ke_rgb).unwrap_or([255, 255, 255]);
         // Warna negatif pada tabel lapisan berarti lapisan dimatikan
@@ -171,64 +219,41 @@ fn baca_dxf(jalur: &Path) -> Result<Gambar, String> {
     for b in d.blocks() {
         p.blok.insert(b.name.to_uppercase(), b);
     }
-    for e in d.entities() {
-        if e.common.is_in_paper_space {
+    for (urutan, e) in d.entities().enumerate() {
+        let mulai = p.g.objek.len();
+        p.kini = p.g.info.len() as u32;
+        let kertas = e.common.is_in_paper_space;
+        if kertas {
             p.g.ruang_kertas += 1;
-            continue;
+        } else {
+            p.g.entitas += 1;
+            p.entitas(e, &Ubah::SATUAN, None, 0);
         }
-        p.g.entitas += 1;
-        p.entitas(e, &Ubah::SATUAN, None, 0);
+        let objek = mulai..p.g.objek.len();
+        // Grip simpul/jari hanya untuk entitas yang tampil sebagai satu bentuk
+        let geo = if objek.len() == 1 { geo_dari(e) } else { geo_dari(e).sisip_saja() };
+        let lapisan = p.lapisan(&e.common.layer, None);
+        p.g.info.push(InfoEntitas {
+            handle: e.common.handle.0,
+            jenis: nama_jenis(&e.specific).to_string(),
+            lapisan,
+            urutan,
+            objek,
+            geo,
+            asal: Asal::Berkas,
+            sunting: Suntingan::default(),
+            ruang_kertas: kertas,
+        });
     }
     Ok(p.g)
-}
-
-/// Transformasi afin 2D: x' = a·x + b·y + c, y' = d·x + e·y + f.
-#[derive(Clone, Copy)]
-struct Ubah {
-    a: f64,
-    b: f64,
-    c: f64,
-    d: f64,
-    e: f64,
-    f: f64,
-}
-
-impl Ubah {
-    const SATUAN: Ubah = Ubah { a: 1.0, b: 0.0, c: 0.0, d: 0.0, e: 1.0, f: 0.0 };
-
-    fn titik(&self, p: Titik) -> Titik {
-        [self.a * p[0] + self.b * p[1] + self.c, self.d * p[0] + self.e * p[1] + self.f]
-    }
-    fn gabung(&self, l: &Ubah) -> Ubah {
-        // self ∘ l
-        Ubah {
-            a: self.a * l.a + self.b * l.d,
-            b: self.a * l.b + self.b * l.e,
-            c: self.a * l.c + self.b * l.f + self.c,
-            d: self.d * l.a + self.e * l.d,
-            e: self.d * l.b + self.e * l.e,
-            f: self.d * l.c + self.e * l.f + self.f,
-        }
-    }
-    fn det(&self) -> f64 {
-        self.a * self.e - self.b * self.d
-    }
-    /// Skala seragam bila bentuk tetap sebangun (lingkaran tetap lingkaran).
-    fn skala_seragam(&self) -> Option<f64> {
-        let sx = self.a.hypot(self.d);
-        let sy = self.b.hypot(self.e);
-        let tegak = (self.a * self.b + self.d * self.e).abs() <= 1e-9 * sx * sy;
-        ((sx - sy).abs() <= 1e-9 * sx.max(sy) && tegak).then_some(sx)
-    }
-    fn sudut(&self) -> f64 {
-        self.d.atan2(self.a)
-    }
 }
 
 struct Penyusun<'a> {
     g: Gambar,
     indeks_lapisan: HashMap<String, usize>,
     blok: HashMap<String, &'a Block>,
+    /// Entitas tingkat atas yang sedang diuraikan.
+    kini: u32,
 }
 
 const BATAS_SARANG: u32 = 16;
@@ -260,12 +285,13 @@ impl<'a> Penyusun<'a> {
         } else {
             e.common.color.index().map(aci_ke_rgb).unwrap_or(self.g.lapisan[lap].warna)
         };
-        let taruh = |b: Bentuk, g: &mut Gambar| g.objek.push(Objek { bentuk: b, lapisan: lap, warna });
+        let kini = self.kini;
+        let taruh = |b: Bentuk, g: &mut Gambar| g.objek.push(Objek { bentuk: b, lapisan: lap, warna, entitas: kini });
 
         match &e.specific {
             EntityType::Line(l) => taruh(Bentuk::Garis(u.titik(xy(&l.p1)), u.titik(xy(&l.p2))), &mut self.g),
             EntityType::Circle(c) => {
-                let b = busur(u, xy(&c.center), c.radius, 0.0, std::f64::consts::TAU);
+                let b = ubah_busur(u, xy(&c.center), c.radius, 0.0, std::f64::consts::TAU);
                 taruh(b, &mut self.g)
             }
             EntityType::Arc(a) => {
@@ -273,7 +299,7 @@ impl<'a> Penyusun<'a> {
                 if akhir <= awal {
                     akhir += std::f64::consts::TAU;
                 }
-                taruh(busur(u, xy(&a.center), a.radius, awal, akhir), &mut self.g)
+                taruh(ubah_busur(u, xy(&a.center), a.radius, awal, akhir), &mut self.g)
             }
             EntityType::LwPolyline(p) => {
                 let v: Vec<(Titik, f64)> = p.vertices.iter().map(|v| ([v.x, v.y], v.bulge)).collect();
@@ -385,6 +411,65 @@ impl<'a> Penyusun<'a> {
     }
 }
 
+impl Geo {
+    fn sisip_saja(self) -> Geo {
+        match self {
+            Geo::Simpul { v, .. } => v.first().map(|p| Geo::Sisip(p.0)).unwrap_or(Geo::Lain),
+            Geo::Lingkaran { pusat, .. } => Geo::Sisip(pusat),
+            g => g,
+        }
+    }
+}
+
+fn geo_dari(e: &Entity) -> Geo {
+    match &e.specific {
+        EntityType::Line(l) => Geo::Simpul { v: vec![(xy(&l.p1), 0.0), (xy(&l.p2), 0.0)], tutup: false },
+        EntityType::LwPolyline(p) => Geo::Simpul { v: p.vertices.iter().map(|v| ([v.x, v.y], v.bulge)).collect(), tutup: p.flags & 1 != 0 },
+        EntityType::Circle(c) => Geo::Lingkaran { pusat: xy(&c.center), r: c.radius, awal: 0.0, akhir: std::f64::consts::TAU },
+        EntityType::Arc(a) => {
+            let (awal, mut akhir) = (a.start_angle.to_radians(), a.end_angle.to_radians());
+            if akhir <= awal {
+                akhir += std::f64::consts::TAU;
+            }
+            Geo::Lingkaran { pusat: xy(&a.center), r: a.radius, awal, akhir }
+        }
+        EntityType::Text(t) => Geo::Sisip(xy(&t.location)),
+        EntityType::MText(t) => Geo::Sisip(xy(&t.insertion_point)),
+        EntityType::Insert(i) => Geo::Sisip(xy(&i.location)),
+        EntityType::ModelPoint(p) => Geo::Sisip(xy(&p.location)),
+        EntityType::Ellipse(el) => Geo::Sisip(xy(&el.center)),
+        _ => Geo::Lain,
+    }
+}
+
+/// Nama jenis DXF untuk penanda tambal.
+pub fn nama_jenis(e: &EntityType) -> &'static str {
+    match e {
+        EntityType::Line(_) => "LINE",
+        EntityType::Circle(_) => "CIRCLE",
+        EntityType::Arc(_) => "ARC",
+        EntityType::LwPolyline(_) => "LWPOLYLINE",
+        EntityType::Polyline(_) => "POLYLINE",
+        EntityType::Ellipse(_) => "ELLIPSE",
+        EntityType::Spline(_) => "SPLINE",
+        EntityType::Text(_) => "TEXT",
+        EntityType::MText(_) => "MTEXT",
+        EntityType::Solid(_) => "SOLID",
+        EntityType::Face3D(_) => "3DFACE",
+        EntityType::ModelPoint(_) => "POINT",
+        EntityType::Insert(_) => "INSERT",
+        EntityType::Leader(_) => "LEADER",
+        EntityType::Trace(_) => "TRACE",
+        EntityType::Image(_) => "IMAGE",
+        EntityType::RotatedDimension(_)
+        | EntityType::RadialDimension(_)
+        | EntityType::DiameterDimension(_)
+        | EntityType::AngularThreePointDimension(_)
+        | EntityType::OrdinateDimension(_) => "DIMENSION",
+        _ => "",
+    }
+}
+
 fn xy(p: &dxf::Point) -> Titik {
     [p.x, p.y]
 }
@@ -396,31 +481,8 @@ fn ubah_insert(sisip: Titik, sx: f64, sy: f64, rot: f64, dasar: Titik) -> Ubah {
     Ubah { a, b, c: sisip[0] - a * dasar[0] - b * dasar[1], d, e, f: sisip[1] - d * dasar[0] - e * dasar[1] }
 }
 
-fn busur(u: &Ubah, pusat: Titik, r: f64, awal: f64, akhir: f64) -> Bentuk {
-    if let Some(s) = u.skala_seragam() {
-        let rot = u.sudut();
-        let (awal, akhir) = if u.det() < 0.0 {
-            // Cermin: arah busur terbalik
-            (rot - akhir, rot - awal)
-        } else {
-            (awal + rot, akhir + rot)
-        };
-        let akhir = if akhir - awal >= std::f64::consts::TAU - 1e-12 { awal + std::f64::consts::TAU } else { akhir };
-        return Bentuk::Busur { pusat: u.titik(pusat), r: r * s, awal, akhir };
-    }
-    // Skala tak seragam: lingkaran menjadi elips, dipecah menjadi ruas
-    let n = (((akhir - awal) / std::f64::consts::TAU) * 72.0).ceil().max(8.0) as usize;
-    let titik = (0..=n)
-        .map(|i| {
-            let t = awal + (akhir - awal) * i as f64 / n as f64;
-            u.titik([pusat[0] + r * t.cos(), pusat[1] + r * t.sin()])
-        })
-        .collect();
-    Bentuk::Lintasan { titik, tutup: false }
-}
-
 /// Polyline dengan bulge: ruas lengkung dipecah menjadi titik (sekitar 5° per ruas).
-fn lintasan_bulge(u: &Ubah, v: &[(Titik, f64)], tutup: bool) -> Bentuk {
+pub(crate) fn lintasan_bulge(u: &Ubah, v: &[(Titik, f64)], tutup: bool) -> Bentuk {
     let mut titik = Vec::with_capacity(v.len());
     let n = v.len();
     let ruas = if tutup { n } else { n.saturating_sub(1) };
@@ -587,7 +649,7 @@ mod uji {
         assert!((p[0] - 10.0).abs() < 1e-12 && (p[1] - 1.0).abs() < 1e-12);
         // Cermin sumbu X: busur 0..90° menjadi 90..180°
         let m = ubah_insert([0.0, 0.0], -1.0, 1.0, 0.0, [0.0, 0.0]);
-        let Bentuk::Busur { awal, akhir, .. } = busur(&m, [0.0, 0.0], 1.0, 0.0, std::f64::consts::FRAC_PI_2) else { panic!() };
+        let Bentuk::Busur { awal, akhir, .. } = ubah_busur(&m, [0.0, 0.0], 1.0, 0.0, std::f64::consts::FRAC_PI_2) else { panic!() };
         let tengah = (awal + akhir) / 2.0;
         assert!((tengah.cos() + 0.7071).abs() < 1e-3 && (tengah.sin() - 0.7071).abs() < 1e-3);
     }

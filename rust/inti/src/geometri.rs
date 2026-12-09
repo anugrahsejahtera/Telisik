@@ -1,0 +1,389 @@
+//! Geometri 2D: transformasi afin dan perhitungan untuk ukur, pilih, dan tangkap titik.
+
+use crate::gambar::{Bentuk, Titik};
+use std::f64::consts::TAU;
+
+/// Transformasi afin 2D: x' = a·x + b·y + c, y' = d·x + e·y + f.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ubah {
+    pub a: f64,
+    pub b: f64,
+    pub c: f64,
+    pub d: f64,
+    pub e: f64,
+    pub f: f64,
+}
+
+impl Default for Ubah {
+    fn default() -> Self {
+        Ubah::SATUAN
+    }
+}
+
+impl Ubah {
+    pub const SATUAN: Ubah = Ubah { a: 1.0, b: 0.0, c: 0.0, d: 0.0, e: 1.0, f: 0.0 };
+
+    pub fn geser(dx: f64, dy: f64) -> Ubah {
+        Ubah { c: dx, f: dy, ..Ubah::SATUAN }
+    }
+    /// Putar `sudut` radian (berlawanan jarum jam) terhadap `pusat`.
+    pub fn putar(pusat: Titik, sudut: f64) -> Ubah {
+        let (s, c) = sudut.sin_cos();
+        Ubah { a: c, b: -s, c: pusat[0] - c * pusat[0] + s * pusat[1], d: s, e: c, f: pusat[1] - s * pusat[0] - c * pusat[1] }
+    }
+    pub fn skala(pusat: Titik, k: f64) -> Ubah {
+        Ubah { a: k, b: 0.0, c: pusat[0] * (1.0 - k), d: 0.0, e: k, f: pusat[1] * (1.0 - k) }
+    }
+    /// Cermin terhadap garis yang melalui p dan q.
+    pub fn cermin(p: Titik, q: Titik) -> Ubah {
+        let (dx, dy) = (q[0] - p[0], q[1] - p[1]);
+        let l2 = dx * dx + dy * dy;
+        if l2 < 1e-24 {
+            return Ubah::SATUAN;
+        }
+        let (a, b, e) = ((dx * dx - dy * dy) / l2, 2.0 * dx * dy / l2, (dy * dy - dx * dx) / l2);
+        let linier = Ubah { a, b, c: 0.0, d: b, e, f: 0.0 };
+        let t = linier.titik(p);
+        Ubah { c: p[0] - t[0], f: p[1] - t[1], ..linier }
+    }
+
+    pub fn titik(&self, p: Titik) -> Titik {
+        [self.a * p[0] + self.b * p[1] + self.c, self.d * p[0] + self.e * p[1] + self.f]
+    }
+    /// Hanya bagian linier (untuk vektor arah).
+    pub fn vektor(&self, v: Titik) -> Titik {
+        [self.a * v[0] + self.b * v[1], self.d * v[0] + self.e * v[1]]
+    }
+    /// self ∘ l (l diterapkan lebih dulu).
+    pub fn gabung(&self, l: &Ubah) -> Ubah {
+        Ubah {
+            a: self.a * l.a + self.b * l.d,
+            b: self.a * l.b + self.b * l.e,
+            c: self.a * l.c + self.b * l.f + self.c,
+            d: self.d * l.a + self.e * l.d,
+            e: self.d * l.b + self.e * l.e,
+            f: self.d * l.c + self.e * l.f + self.f,
+        }
+    }
+    pub fn det(&self) -> f64 {
+        self.a * self.e - self.b * self.d
+    }
+    pub fn cermin_kah(&self) -> bool {
+        self.det() < 0.0
+    }
+    /// Faktor skala rata-rata (akar determinan).
+    pub fn faktor(&self) -> f64 {
+        self.det().abs().sqrt()
+    }
+    /// Skala seragam bila bentuk tetap sebangun (lingkaran tetap lingkaran).
+    pub fn skala_seragam(&self) -> Option<f64> {
+        let sx = self.a.hypot(self.d);
+        let sy = self.b.hypot(self.e);
+        let tegak = (self.a * self.b + self.d * self.e).abs() <= 1e-9 * sx * sy;
+        ((sx - sy).abs() <= 1e-9 * sx.max(sy) && tegak).then_some(sx)
+    }
+    /// Sudut sumbu X setelah diubah (radian).
+    pub fn sudut(&self) -> f64 {
+        self.d.atan2(self.a)
+    }
+    /// Arah sudut `a` (radian) setelah bagian linier diterapkan.
+    pub fn arah(&self, a: f64) -> f64 {
+        let v = self.vektor([a.cos(), a.sin()]);
+        v[1].atan2(v[0])
+    }
+    pub fn satuan_kah(&self) -> bool {
+        *self == Ubah::SATUAN
+    }
+}
+
+/// Busur yang diubah: tetap busur bila skala seragam; arah terbalik bila dicermin.
+pub fn ubah_busur(u: &Ubah, pusat: Titik, r: f64, awal: f64, akhir: f64) -> Bentuk {
+    if let Some(s) = u.skala_seragam() {
+        let penuh = akhir - awal >= TAU - 1e-12;
+        let (awal, akhir) = if penuh {
+            let a = u.arah(awal);
+            (a, a + TAU)
+        } else if u.cermin_kah() {
+            let (a, mut z) = (u.arah(akhir), u.arah(awal));
+            while z <= a {
+                z += TAU;
+            }
+            (a, z)
+        } else {
+            let (a, mut z) = (u.arah(awal), u.arah(akhir));
+            while z <= a {
+                z += TAU;
+            }
+            (a, z)
+        };
+        return Bentuk::Busur { pusat: u.titik(pusat), r: r * s, awal, akhir };
+    }
+    // Skala tak seragam: lingkaran menjadi elips, dipecah menjadi ruas
+    let n = (((akhir - awal) / TAU) * 72.0).ceil().max(8.0) as usize;
+    let titik = (0..=n)
+        .map(|i| {
+            let t = awal + (akhir - awal) * i as f64 / n as f64;
+            u.titik([pusat[0] + r * t.cos(), pusat[1] + r * t.sin()])
+        })
+        .collect();
+    Bentuk::Lintasan { titik, tutup: false }
+}
+
+impl Bentuk {
+    /// Bentuk setelah diubah. Teks yang dicermin tetap terbaca (seperti MIRRTEXT 0 AutoCAD).
+    pub fn diubah(&self, u: &Ubah) -> Bentuk {
+        match self {
+            Bentuk::Garis(p, q) => Bentuk::Garis(u.titik(*p), u.titik(*q)),
+            Bentuk::Lintasan { titik, tutup } => Bentuk::Lintasan { titik: titik.iter().map(|p| u.titik(*p)).collect(), tutup: *tutup },
+            Bentuk::Isian(t) => Bentuk::Isian(t.iter().map(|p| u.titik(*p)).collect()),
+            Bentuk::Titik(p) => Bentuk::Titik(u.titik(*p)),
+            Bentuk::Busur { pusat, r, awal, akhir } => ubah_busur(u, *pusat, *r, *awal, *akhir),
+            Bentuk::Teks { pos, tinggi, sudut, isi } => Bentuk::Teks {
+                pos: u.titik(*pos),
+                tinggi: tinggi * u.faktor(),
+                sudut: if u.cermin_kah() { *sudut } else { u.arah(*sudut) },
+                isi: isi.clone(),
+            },
+        }
+    }
+
+    /// Kotak batas (min, maks).
+    pub fn kotak(&self) -> (Titik, Titik) {
+        let mut a = [f64::INFINITY; 2];
+        let mut z = [f64::NEG_INFINITY; 2];
+        let mut tambah = |p: Titik| {
+            a = [a[0].min(p[0]), a[1].min(p[1])];
+            z = [z[0].max(p[0]), z[1].max(p[1])];
+        };
+        match self {
+            Bentuk::Garis(p, q) => {
+                tambah(*p);
+                tambah(*q)
+            }
+            Bentuk::Lintasan { titik, .. } | Bentuk::Isian(titik) => titik.iter().for_each(|p| tambah(*p)),
+            Bentuk::Busur { pusat, r, .. } => {
+                tambah([pusat[0] - r, pusat[1] - r]);
+                tambah([pusat[0] + r, pusat[1] + r])
+            }
+            Bentuk::Titik(p) => tambah(*p),
+            Bentuk::Teks { pos, tinggi, sudut, isi } => {
+                // Perkiraan: lebar huruf ~0,8 tinggi, baris dipisah \n
+                let baris = isi.lines().count().max(1) as f64;
+                let lebar = isi.lines().map(|l| l.chars().count()).max().unwrap_or(0) as f64 * tinggi * 0.8;
+                let (s, c) = sudut.sin_cos();
+                let tinggi_total = tinggi * (1.0 + (baris - 1.0) * 1.6);
+                for (x, y) in [(0.0, 0.0), (lebar, 0.0), (0.0, -tinggi_total + tinggi), (lebar, -tinggi_total + tinggi), (0.0, *tinggi), (lebar, *tinggi)] {
+                    tambah([pos[0] + x * c - y * s, pos[1] + x * s + y * c]);
+                }
+            }
+        }
+        (a, z)
+    }
+
+    /// Jarak terdekat titik ke bentuk.
+    pub fn jarak(&self, p: Titik) -> f64 {
+        match self {
+            Bentuk::Garis(a, b) => jarak_ruas(p, *a, *b),
+            Bentuk::Lintasan { titik, tutup } => ruas(titik, *tutup).map(|(a, b)| jarak_ruas(p, a, b)).fold(f64::INFINITY, f64::min),
+            Bentuk::Isian(t) => {
+                if di_dalam(p, t) {
+                    0.0
+                } else {
+                    ruas(t, true).map(|(a, b)| jarak_ruas(p, a, b)).fold(f64::INFINITY, f64::min)
+                }
+            }
+            Bentuk::Titik(q) => panjang(p, *q),
+            Bentuk::Busur { pusat, r, awal, akhir } => {
+                let a = (p[1] - pusat[1]).atan2(p[0] - pusat[0]);
+                if sudut_dalam(a, *awal, *akhir) {
+                    (panjang(p, *pusat) - r).abs()
+                } else {
+                    panjang(p, titik_busur(*pusat, *r, *awal)).min(panjang(p, titik_busur(*pusat, *r, *akhir)))
+                }
+            }
+            Bentuk::Teks { .. } => {
+                let (a, z) = self.kotak();
+                let dx = (a[0] - p[0]).max(0.0).max(p[0] - z[0]);
+                let dy = (a[1] - p[1]).max(0.0).max(p[1] - z[1]);
+                dx.hypot(dy)
+            }
+        }
+    }
+
+    /// Titik terdekat pada bentuk (untuk tangkap "pada garis").
+    pub fn titik_terdekat(&self, p: Titik) -> Option<Titik> {
+        match self {
+            Bentuk::Garis(a, b) => Some(proyeksi_ruas(p, *a, *b)),
+            Bentuk::Lintasan { titik, tutup } => ruas(titik, *tutup)
+                .map(|(a, b)| proyeksi_ruas(p, a, b))
+                .min_by(|x, y| panjang(p, *x).total_cmp(&panjang(p, *y))),
+            Bentuk::Busur { pusat, r, awal, akhir } => {
+                let a = (p[1] - pusat[1]).atan2(p[0] - pusat[0]);
+                if sudut_dalam(a, *awal, *akhir) {
+                    Some(titik_busur(*pusat, *r, a))
+                } else {
+                    let (x, y) = (titik_busur(*pusat, *r, *awal), titik_busur(*pusat, *r, *akhir));
+                    Some(if panjang(p, x) < panjang(p, y) { x } else { y })
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// Panjang lintasan (keliling busur/lingkaran, jumlah ruas).
+    pub fn panjang(&self) -> f64 {
+        match self {
+            Bentuk::Garis(a, b) => panjang(*a, *b),
+            Bentuk::Lintasan { titik, tutup } => ruas(titik, *tutup).map(|(a, b)| panjang(a, b)).sum(),
+            Bentuk::Busur { r, awal, akhir, .. } => r * (akhir - awal).min(TAU),
+            _ => 0.0,
+        }
+    }
+
+    /// Luas bila bentuk tertutup.
+    pub fn luas(&self) -> Option<f64> {
+        match self {
+            Bentuk::Lintasan { titik, tutup: true } | Bentuk::Isian(titik) => Some(luas_poligon(titik)),
+            Bentuk::Lintasan { titik, tutup: false } if titik.len() > 2 && panjang(titik[0], *titik.last().unwrap()) < 1e-9 => {
+                Some(luas_poligon(titik))
+            }
+            Bentuk::Busur { r, awal, akhir, .. } if akhir - awal >= TAU - 1e-9 => Some(std::f64::consts::PI * r * r),
+            _ => None,
+        }
+    }
+
+    /// true bila titik ada di dalam bentuk tertutup.
+    pub fn memuat(&self, p: Titik) -> bool {
+        match self {
+            Bentuk::Lintasan { titik, .. } | Bentuk::Isian(titik) if self.luas().is_some() => di_dalam(p, titik),
+            Bentuk::Busur { pusat, r, .. } if self.luas().is_some() => panjang(p, *pusat) <= *r,
+            _ => false,
+        }
+    }
+}
+
+pub fn panjang(a: Titik, b: Titik) -> f64 {
+    (b[0] - a[0]).hypot(b[1] - a[1])
+}
+
+pub fn titik_busur(pusat: Titik, r: f64, a: f64) -> Titik {
+    [pusat[0] + r * a.cos(), pusat[1] + r * a.sin()]
+}
+
+/// true bila sudut a berada di busur awal..akhir (berlawanan jarum jam).
+pub fn sudut_dalam(a: f64, awal: f64, akhir: f64) -> bool {
+    if akhir - awal >= TAU - 1e-12 {
+        return true;
+    }
+    let mut x = a - awal;
+    while x < 0.0 {
+        x += TAU;
+    }
+    while x >= TAU {
+        x -= TAU;
+    }
+    x <= akhir - awal + 1e-12
+}
+
+pub fn ruas(t: &[Titik], tutup: bool) -> impl Iterator<Item = (Titik, Titik)> + '_ {
+    let n = t.len();
+    let m = if tutup && n > 2 { n } else { n.saturating_sub(1) };
+    (0..m).map(move |i| (t[i], t[(i + 1) % n]))
+}
+
+pub fn proyeksi_ruas(p: Titik, a: Titik, b: Titik) -> Titik {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let l2 = dx * dx + dy * dy;
+    if l2 < 1e-24 {
+        return a;
+    }
+    let t = (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2).clamp(0.0, 1.0);
+    [a[0] + t * dx, a[1] + t * dy]
+}
+
+pub fn jarak_ruas(p: Titik, a: Titik, b: Titik) -> f64 {
+    panjang(p, proyeksi_ruas(p, a, b))
+}
+
+pub fn luas_poligon(t: &[Titik]) -> f64 {
+    let n = t.len();
+    (0..n).map(|i| t[i][0] * t[(i + 1) % n][1] - t[(i + 1) % n][0] * t[i][1]).sum::<f64>().abs() / 2.0
+}
+
+pub fn keliling_poligon(t: &[Titik]) -> f64 {
+    ruas(t, true).map(|(a, b)| panjang(a, b)).sum()
+}
+
+pub fn di_dalam(p: Titik, t: &[Titik]) -> bool {
+    let mut dalam = false;
+    let n = t.len();
+    for i in 0..n {
+        let (a, b) = (t[i], t[(i + n - 1) % n]);
+        if (a[1] > p[1]) != (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0] {
+            dalam = !dalam;
+        }
+    }
+    dalam
+}
+
+/// Lingkaran melalui tiga titik: (pusat, jari-jari), atau None bila segaris.
+pub fn lingkaran_tiga_titik(a: Titik, b: Titik, c: Titik) -> Option<(Titik, f64)> {
+    let d = 2.0 * (a[0] * (b[1] - c[1]) + b[0] * (c[1] - a[1]) + c[0] * (a[1] - b[1]));
+    if d.abs() < 1e-12 {
+        return None;
+    }
+    let (a2, b2, c2) = (a[0] * a[0] + a[1] * a[1], b[0] * b[0] + b[1] * b[1], c[0] * c[0] + c[1] * c[1]);
+    let x = (a2 * (b[1] - c[1]) + b2 * (c[1] - a[1]) + c2 * (a[1] - b[1])) / d;
+    let y = (a2 * (c[0] - b[0]) + b2 * (a[0] - c[0]) + c2 * (b[0] - a[0])) / d;
+    Some(([x, y], panjang([x, y], a)))
+}
+
+/// Busur tiga titik: (pusat, r, awal, akhir) berlawanan jarum jam dari a ke c melalui b.
+pub fn busur_tiga_titik(a: Titik, b: Titik, c: Titik) -> Option<(Titik, f64, f64, f64)> {
+    let (p, r) = lingkaran_tiga_titik(a, b, c)?;
+    let sudut = |q: Titik| (q[1] - p[1]).atan2(q[0] - p[0]);
+    let (sa, sb, sc) = (sudut(a), sudut(b), sudut(c));
+    // Bila b tidak di busur a→c berlawanan jarum jam, balik arah (c→a)
+    let (awal, akhir) = if sudut_dalam(sb, sa, sa + (sc - sa).rem_euclid(TAU)) { (sa, sc) } else { (sc, sa) };
+    let mut akhir = akhir;
+    while akhir <= awal {
+        akhir += TAU;
+    }
+    Some((p, r, awal, akhir))
+}
+
+#[cfg(test)]
+mod uji {
+    use super::*;
+
+    fn dekat(a: Titik, b: Titik) -> bool {
+        panjang(a, b) < 1e-9
+    }
+
+    #[test]
+    fn ubah_dasar() {
+        assert!(dekat(Ubah::putar([1.0, 1.0], std::f64::consts::FRAC_PI_2).titik([2.0, 1.0]), [1.0, 2.0]));
+        assert!(dekat(Ubah::skala([1.0, 1.0], 2.0).titik([2.0, 1.0]), [3.0, 1.0]));
+        let m = Ubah::cermin([0.0, 0.0], [0.0, 1.0]);
+        assert!(dekat(m.titik([2.0, 3.0]), [-2.0, 3.0]) && m.cermin_kah());
+        let g = Ubah::geser(1.0, 0.0).gabung(&Ubah::skala([0.0, 0.0], 2.0));
+        assert!(dekat(g.titik([1.0, 1.0]), [3.0, 2.0]));
+    }
+
+    #[test]
+    fn busur_dicermin_tetap_di_tempat_yang_benar() {
+        // Busur 0..90° dicermin terhadap sumbu Y menjadi 90..180°
+        let Bentuk::Busur { awal, akhir, .. } = ubah_busur(&Ubah::cermin([0.0, 0.0], [0.0, 1.0]), [0.0, 0.0], 1.0, 0.0, std::f64::consts::FRAC_PI_2) else { panic!() };
+        let t = (awal + akhir) / 2.0;
+        assert!((t.cos() + 0.7071).abs() < 1e-3 && (t.sin() - 0.7071).abs() < 1e-3);
+    }
+
+    #[test]
+    fn luas_dan_dalam() {
+        let k = [[0.0, 0.0], [4.0, 0.0], [4.0, 3.0], [0.0, 3.0]];
+        assert_eq!(luas_poligon(&k), 12.0);
+        assert!(di_dalam([1.0, 1.0], &k) && !di_dalam([5.0, 1.0], &k));
+        let (p, r, awal, akhir) = busur_tiga_titik([1.0, 0.0], [0.0, 1.0], [-1.0, 0.0]).unwrap();
+        assert!(dekat(p, [0.0, 0.0]) && (r - 1.0).abs() < 1e-9 && (akhir - awal - std::f64::consts::PI).abs() < 1e-9);
+    }
+}

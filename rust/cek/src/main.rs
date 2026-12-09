@@ -6,9 +6,15 @@ use std::time::Instant;
 
 fn main() -> ExitCode {
     let Some(jalur) = std::env::args_os().nth(1) else {
-        eprintln!("pakai: telisik-cek <berkas.dwg|dxf>");
+        eprintln!("pakai: telisik-cek <berkas.dwg|dxf> | --lisensi");
         return ExitCode::from(2);
     };
+    if jalur == "--lisensi" {
+        println!("nomor mesin: {}", inti::lisensi::nomor_mesin());
+        println!("serial tersimpan: {}", if inti::lisensi::serial_tersimpan().is_some() { "ada" } else { "tidak ada" });
+        println!("aktif: {}", if inti::lisensi::aktif() { "ya" } else { "tidak" });
+        return ExitCode::SUCCESS;
+    }
     let mulai = Instant::now();
     match inti::baca(jalur.as_ref()) {
         Ok(g) => {
