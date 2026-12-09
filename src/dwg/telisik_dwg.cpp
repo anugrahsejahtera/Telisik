@@ -18,6 +18,8 @@
 #include <set>
 #include <string>
 
+#include <algorithm>
+
 #include "dx_data.h"
 #include "dx_iface.h"
 
@@ -59,7 +61,10 @@ bool konversiDwgKeDxf(const QString &jalurDwg, const QString &jalurDxf, QString 
                 dipakai.insert(besar(b->name));
         int nomor = 0;
         for (dx_ifaceBlock *b : data.blocks) {
-            if (!b || b->name.size() > 2 || b->name.empty() || b->name[0] != '*')
+            // Blok tanpa nama (ada di DWG R14 tertentu) juga dijadikan blok anonim *U<n>
+            if (b && b->name.empty())
+                b->name = "*U";
+            if (!b || b->name.size() > 2 || b->name[0] != '*')
                 continue;
             std::string baru;
             do
@@ -127,6 +132,18 @@ bool konversiDwgKeDxf(const QString &jalurDwg, const QString &jalurDxf, QString 
         data.acshHistoryObjects.clear();
         data.evaluationGraphs.clear();
         data.acdsHistoryDwgFrames.clear();
+        ok = ekspor();
+    }
+    // XDATA entri tabel (lapisan, viewport, ...) yang tak lolos pemeriksaan libdxfrw
+    auto adaXdata = [](const auto &daftar) {
+        return std::any_of(daftar.begin(), daftar.end(), [](const auto &t) { return !t.extData.empty(); });
+    };
+    if (!ok && (adaXdata(data.lineTypes) || adaXdata(data.layers) || adaXdata(data.dimStyles)
+                || adaXdata(data.VPorts) || adaXdata(data.textStyles) || adaXdata(data.appIds))) {
+        dibuang << QStringLiteral("data tambahan (XDATA) pada tabel lapisan/gaya");
+        auto buang = [](auto &daftar) { for (auto &t : daftar) t.extData.clear(); };
+        buang(data.lineTypes); buang(data.layers); buang(data.dimStyles);
+        buang(data.VPorts); buang(data.textStyles); buang(data.appIds);
         ok = ekspor();
     }
     if (!ok && !data.rawProxyObjects.empty()) {
