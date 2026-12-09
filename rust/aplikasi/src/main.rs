@@ -14,7 +14,10 @@ use kanvas::{Alat, Kanvas};
 
 fn main() -> eframe::Result {
     let opsi = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_title("TELISIK").with_inner_size([1280.0, 800.0]),
+        viewport: egui::ViewportBuilder::default()
+            .with_title("TELISIK")
+            .with_inner_size([1280.0, 800.0])
+            .with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../../../res/telisik-256.png")).unwrap_or_default()),
         ..Default::default()
     };
     let awal = std::env::args_os().nth(1).map(PathBuf::from);

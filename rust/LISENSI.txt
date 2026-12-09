@@ -1,0 +1,27 @@
+TELISIK — penampil, pengukur, dan penyunting gambar DWG/DXF (versi Rust)
+Hak cipta (c) 2026 Anugrah Sejahtera. Seluruh hak dilindungi.
+
+PROGRAM DALAM PAKET INI
+-----------------------
+telisik.exe, telisik-mcp.exe, telisik-cek.exe
+  Milik Anugrah Sejahtera. Dipakai sesuai lisensi yang Anda beli (serial
+  terikat nomor mesin). Program ini tidak memuat kode berlisensi GPL.
+
+telisik-dwg.exe
+  Program terpisah pengubah DWG ke DXF yang memakai pustaka libdxfrw dan
+  karena itu berlisensi GNU GPL versi 2 atau yang lebih baru
+  (lisensi/GPL-2.0.txt). TELISIK menjalankannya sebagai proses lain dan hanya
+  membaca berkas DXF hasilnya. Kode sumber lengkap telisik-dwg beserta
+  libdxfrw dan patch-nya disertakan di sumber/telisik-dwg-sumber.zip. Anda
+  bebas memakai, mengubah, dan menyebarkan telisik-dwg.exe sesuai GPL v2.
+
+PIHAK KETIGA
+------------
+Daftar pustaka pihak ketiga beserta lisensinya ada di PIHAK-KETIGA.txt dan
+folder lisensi/.
+
+TANPA JAMINAN
+-------------
+Program ini disediakan "sebagaimana adanya", tanpa jaminan apa pun, baik
+tersurat maupun tersirat. Pemakai bertanggung jawab memeriksa hasil ukur dan
+suntingan sebelum dipakai untuk keperluan teknis atau kontrak.
