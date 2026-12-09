@@ -24,3 +24,6 @@ _kirim/
 TELISIK_RAHASIA/
 kunci_privat*
 catatan_serial*
+
+# Hasil bangun Rust
+target/

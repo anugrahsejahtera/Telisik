@@ -1,0 +1,8 @@
+[package]
+name = "telisik-cek"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+inti = { version = "0.4.0", path = "../inti" }

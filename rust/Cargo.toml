@@ -1,0 +1,12 @@
+[workspace]
+resolver = "2"
+members = ["inti", "cek", "aplikasi"]
+
+[workspace.package]
+version = "0.4.0"
+edition = "2021"
+publish = false
+
+[profile.release]
+opt-level = 2
+strip = true
