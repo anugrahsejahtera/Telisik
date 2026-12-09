@@ -372,6 +372,8 @@ pub struct Kanvas {
     pub lisensi: bool,
     /// Titik kursor terakhir (arah untuk angka yang diketik).
     arah_kursor: Option<Titik>,
+    /// Posisi kursor di dunia (bilah status).
+    pub kursor_dunia: Option<Titik>,
     /// Ukuran kanvas pada bingkai terakhir.
     pub ukuran: Vec2,
     pub pdf_kertas: inti::pdf::Kertas,
@@ -429,6 +431,7 @@ impl Default for Kanvas {
             perlu_lisensi: None,
             lisensi: false,
             arah_kursor: None,
+            kursor_dunia: None,
             ukuran: Vec2::new(800.0, 600.0),
             pdf_kertas: inti::pdf::Kertas::A3,
             perintah_terakhir: None,

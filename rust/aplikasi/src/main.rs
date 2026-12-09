@@ -1,7 +1,9 @@
 //! TELISIK (Rust): buka DWG/DXF, ukur, sunting, simpan DXF, ekspor PDF.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod ikon;
 mod kanvas;
+mod pita;
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver};
@@ -10,7 +12,7 @@ use std::time::Instant;
 use eframe::egui::{self, Color32, Sense, Vec2};
 use inti::sunting::{jumlah_berubah, Riwayat};
 use inti::{lisensi, pdf, setelan, Bentuk, Gambar, Titik};
-use kanvas::{Alat, Kanvas};
+use kanvas::Kanvas;
 
 fn main() -> eframe::Result {
     let opsi = eframe::NativeOptions {
@@ -24,8 +26,9 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "TELISIK",
         opsi,
-        Box::new(move |_cc| {
-            let mut app = Aplikasi { kanvas: Kanvas::default(), ..Default::default() };
+        Box::new(move |cc| {
+            pita::pasang_tema(&cc.egui_ctx);
+            let mut app = Aplikasi { kanvas: Kanvas::default(), halaman_pita: 1, ..Default::default() };
             app.lisensi = lisensi::aktif();
             if let Some(j) = awal {
                 app.buka(j);
@@ -64,17 +67,9 @@ struct Aplikasi {
     pintasan: bool,
     tanya_tutup: bool,
     boleh_tutup: bool,
+    /// Tab pita yang terbuka.
+    halaman_pita: usize,
 }
-
-const ALAT: [(&str, &[Alat]); 7] = [
-    ("Navigasi", &[Alat::Pilih, Alat::Geser, Alat::Zoom]),
-    ("Ukur", &[Alat::Meteran, Alat::Luas, Alat::Koordinat, Alat::JariJari, Alat::Diameter, Alat::Sudut, Alat::PanjangBusur]),
-    ("Gambar", &[Alat::Garis, Alat::Polyline, Alat::Persegi, Alat::Lingkaran, Alat::Busur, Alat::Teks]),
-    ("Ubah", &[Alat::Pindah, Alat::Salin, Alat::Putar, Alat::Skala, Alat::Cermin]),
-    ("Ubah lanjut", &[Alat::Offset, Alat::Trim, Alat::Extend, Alat::Fillet, Alat::Chamfer, Alat::Break, Alat::Array, Alat::Stretch, Alat::Join, Alat::Explode]),
-    ("Gambar lanjut", &[Alat::Poligon, Alat::Elips, Alat::Spline, Alat::MTeks, Alat::Arsir, Alat::Leader, Alat::Blok, Alat::Sisip]),
-    ("Dimensi", &[Alat::DimLinear, Alat::DimAligned, Alat::DimSudut, Alat::DimJari, Alat::DimDiameter]),
-];
 
 impl Aplikasi {
     fn buka(&mut self, jalur: PathBuf) {
@@ -183,169 +178,12 @@ impl Aplikasi {
         }
     }
 
-    fn menu(&mut self, ui: &mut egui::Ui) {
-        egui::MenuBar::new().ui(ui, |ui| {
-            ui.menu_button("Berkas", |ui| {
-                if ui.button("Buka…  (Ctrl+O)").clicked() {
-                    self.pilih_berkas();
-                }
-                let ada = self.dimuat.is_some();
-                if ui.add_enabled(ada, egui::Button::new("Simpan  (Ctrl+S)")).clicked() {
-                    self.simpan(false);
-                }
-                if ui.add_enabled(ada, egui::Button::new("Simpan sebagai DXF…")).clicked() {
-                    self.simpan(true);
-                }
-                ui.separator();
-                if ui.add_enabled(ada, egui::Button::new("Ekspor PDF: tampilan sekarang…")).clicked() {
-                    self.ekspor_pdf(true);
-                }
-                if ui.add_enabled(ada, egui::Button::new("Ekspor PDF: seluruh gambar…")).clicked() {
-                    self.ekspor_pdf(false);
-                }
-                ui.horizontal(|ui| {
-                    ui.label("Kertas PDF:");
-                    for k in pdf::Kertas::SEMUA {
-                        ui.radio_value(&mut self.kanvas.pdf_kertas, k, k.nama());
-                    }
-                });
-            });
-            let Some(d) = &mut self.dimuat else {
-                ui.menu_button("Bantuan", |ui| self.menu_bantuan(ui));
-                return;
-            };
-            ui.menu_button("Sunting", |ui| {
-                let urung = d.riwayat.nama_urungkan().map(|n| format!("Urungkan {n}  (Ctrl+Z)"));
-                if ui.add_enabled(urung.is_some(), egui::Button::new(urung.unwrap_or("Urungkan".into()))).clicked() {
-                    self.kanvas.urungkan(d);
-                }
-                let ulang = d.riwayat.nama_ulangi().map(|n| format!("Ulangi {n}  (Ctrl+Y)"));
-                if ui.add_enabled(ulang.is_some(), egui::Button::new(ulang.unwrap_or("Ulangi".into()))).clicked() {
-                    self.kanvas.ulangi(d);
-                }
-                ui.separator();
-                if ui.button("Pilih semua  (Ctrl+A)").clicked() {
-                    self.kanvas.pilih_semua(d);
-                }
-                if ui.add_enabled(!self.kanvas.pilihan.is_empty(), egui::Button::new("Hapus  (Del)")).clicked() {
-                    self.kanvas.hapus_pilihan(d);
-                }
-            });
-            ui.menu_button("Tampilan", |ui| {
-                if ui.button("Zoom semua  (klik ganda roda)").clicked() {
-                    self.kanvas.perlu_pas = true;
-                }
-                if ui.add_enabled(!self.kanvas.pilihan.is_empty(), egui::Button::new("Zoom ke pilihan")).clicked() {
-                    let u = self.kanvas.ukuran;
-                    self.kanvas.zoom_pilihan(d, u);
-                }
-                ui.separator();
-                if ui.checkbox(&mut self.kanvas.latar_gelap, "Latar gelap").changed() {
-                    setelan::atur_bool("latarGelap", self.kanvas.latar_gelap);
-                }
-                ui.checkbox(&mut self.kanvas.tampil_dimensi, "Tampilkan dimensi");
-                ui.separator();
-                let t = &mut self.kanvas.tangkap;
-                let mut ubah = ui.checkbox(&mut t.aktif, "Tangkap titik  (F3)").changed();
-                ui.add_enabled_ui(t.aktif, |ui| {
-                    ubah |= ui.checkbox(&mut t.ujung, "Ujung").changed();
-                    ubah |= ui.checkbox(&mut t.tengah, "Tengah").changed();
-                    ubah |= ui.checkbox(&mut t.pusat, "Pusat").changed();
-                    ubah |= ui.checkbox(&mut t.sisip, "Titik teks").changed();
-                    ubah |= ui.checkbox(&mut t.pada_garis, "Pada garis (terdekat)").changed();
-                    ubah |= ui.checkbox(&mut t.potong, "Titik potong").changed();
-                    ubah |= ui.checkbox(&mut t.tegak_lurus, "Tegak lurus").changed();
-                    ubah |= ui.checkbox(&mut t.kuadran, "Kuadran").changed();
-                    ubah |= ui.checkbox(&mut t.singgung, "Singgung").changed();
-                });
-                ui.separator();
-                ubah |= ui.checkbox(&mut t.ortho, "Ortho  (F8)").changed();
-                ubah |= ui.checkbox(&mut t.polar, "Polar 15°  (F10)").changed();
-                ubah |= ui.checkbox(&mut t.grid, "Grid  (F7)").changed();
-                ubah |= ui.checkbox(&mut t.snap, "Snap ke grid  (F9)").changed();
-                if ubah {
-                    t.simpan();
-                }
-            });
-            ui.menu_button("Teks", |ui| {
-                if ui.button("Cari teks…  (Ctrl+F)").clicked() {
-                    self.cari = Some(String::new());
-                }
-                if ui.button("Salin semua teks ke papan klip").clicked() {
-                    let semua: Vec<&str> = d
-                        .gambar
-                        .objek
-                        .iter()
-                        .filter(|o| d.gambar.info[o.entitas as usize].tampil())
-                        .filter_map(|o| if let Bentuk::Teks { isi, .. } = &o.bentuk { Some(isi.as_str()) } else { None })
-                        .collect();
-                    ui.ctx().copy_text(semua.join("\n"));
-                    self.pesan = Some(("Teks disalin".into(), format!("{} teks disalin ke papan klip.", semua.len())));
-                }
-            });
-            ui.menu_button("Bantuan", |ui| self.menu_bantuan(ui));
-        });
-    }
-
-    fn menu_bantuan(&mut self, ui: &mut egui::Ui) {
-        if ui.button("Pintasan  (F1)").clicked() {
-            self.pintasan = true;
-        }
-        if ui.button(if self.lisensi { "Lisensi (aktif)" } else { "Aktivasi…" }).clicked() {
-            self.buka_aktivasi();
-        }
-        ui.separator();
-        ui.label(format!("TELISIK {} — Anugrah Sejahtera", env!("CARGO_PKG_VERSION")));
-    }
-
     fn buka_aktivasi(&mut self) {
         self.aktivasi = Some(Aktivasi { nomor: lisensi::nomor_mesin(), serial: lisensi::serial_tersimpan().unwrap_or_default(), pesan: String::new() });
     }
 
-    fn bilah_alat(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal_wrapped(|ui| {
-            for (grup, daftar) in ALAT {
-                ui.label(egui::RichText::new(grup).weak());
-                for a in daftar.iter() {
-                    let teks = if a.alias().is_empty() { a.nama().to_string() } else { format!("{} (ketik {})", a.nama(), a.alias().join(" / ")) };
-                    let terkunci = a.sunting() && !self.lisensi;
-                    let r = ui.selectable_label(self.kanvas.alat == *a, a.nama()).on_hover_text(if terkunci { format!("{teks} — perlu lisensi") } else { teks });
-                    if r.clicked() {
-                        self.kanvas.atur_alat(*a);
-                    }
-                }
-                ui.separator();
-            }
-            if let Some(d) = &self.dimuat {
-                ui.label("Lapisan aktif:");
-                let nama = d.gambar.lapisan.get(self.kanvas.lapisan_aktif).map(|l| l.nama.clone()).unwrap_or_default();
-                egui::ComboBox::from_id_salt("lapisan_aktif").selected_text(nama).show_ui(ui, |ui| {
-                    for (i, l) in d.gambar.lapisan.iter().enumerate() {
-                        ui.selectable_value(&mut self.kanvas.lapisan_aktif, i, &l.nama);
-                    }
-                });
-                ui.label("Jenis garis:");
-                let mut pilih = self.kanvas.jenis_garis_aktif.clone();
-                egui::ComboBox::from_id_salt("jenis_garis").selected_text(pilih.clone()).show_ui(ui, |ui| {
-                    ui.selectable_value(&mut pilih, "BYLAYER".to_string(), "BYLAYER (ikut lapisan)");
-                    for (n, _) in &d.gambar.jenis_garis {
-                        if !n.eq_ignore_ascii_case("BYLAYER") && !n.eq_ignore_ascii_case("BYBLOCK") {
-                            ui.selectable_value(&mut pilih, n.clone(), n);
-                        }
-                    }
-                });
-                self.kanvas.jenis_garis_aktif = pilih;
-                let bisa = !self.kanvas.pilihan.is_empty() && self.lisensi;
-                if ui.add_enabled(bisa, egui::Button::new("→ pilihan")).on_hover_text("Terapkan jenis garis ke objek terpilih").clicked() {
-                    self.kanvas.terapkan_jenis_garis = true;
-                }
-            }
-        });
-    }
-
     fn panel_info(&mut self, ui: &mut egui::Ui) {
         let Some(d) = &self.dimuat else { return };
-        ui.heading("Info");
         let p = &self.kanvas.pilihan;
         match p.len() {
             0 => {
@@ -383,20 +221,27 @@ impl Aplikasi {
                 ui.label(format!("{n} objek dipilih."));
             }
         }
-        ui.separator();
+    }
+
+    fn panel_hasil(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            ui.heading("Hasil ukur");
+            ui.label(egui::RichText::new("Hasil Ukur").strong().color(pita::TEAL));
             if ui.small_button("Salin").on_hover_text("Salin semua hasil ke papan klip").clicked() {
                 let t: Vec<String> = self.kanvas.riwayat_ukur.iter().map(|(a, n)| format!("{a}: {}", n.replace('\n', "; "))).collect();
                 ui.ctx().copy_text(t.join("\n"));
             }
-        });
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            for (a, n) in self.kanvas.riwayat_ukur.iter().rev() {
-                ui.label(egui::RichText::new(a).strong());
-                ui.label(n);
-                ui.add_space(4.0);
+            if ui.small_button("Kosongkan").clicked() {
+                self.kanvas.riwayat_ukur.clear();
             }
+        });
+        egui::ScrollArea::vertical().auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| {
+            egui::Grid::new("hasil_ukur").striped(true).num_columns(2).show(ui, |ui| {
+                for (a, n) in &self.kanvas.riwayat_ukur {
+                    ui.label(egui::RichText::new(a).strong());
+                    ui.label(n.replace('\n', "   ·   "));
+                    ui.end_row();
+                }
+            });
         });
     }
 
@@ -448,12 +293,10 @@ impl Aplikasi {
         if self.pintasan {
             egui::Window::new("Pintasan").open(&mut self.pintasan).show(ctx, |ui| {
                 egui::Grid::new("pintasan").striped(true).show(ui, |ui| {
-                    for (_, daftar) in ALAT {
-                        for a in daftar.iter().filter(|a| !a.alias().is_empty()) {
-                            ui.label(a.nama());
-                            ui.label(format!("{} lalu Enter/Spasi", a.alias().join(" / ")));
-                            ui.end_row();
-                        }
+                    for a in pita::alat_pita().into_iter().filter(|a| !a.alias().is_empty()) {
+                        ui.label(a.nama());
+                        ui.label(format!("{} lalu Enter/Spasi", a.alias().join(" / ")));
+                        ui.end_row();
                     }
                     for (n, k) in [
                         ("Buka / Simpan", "Ctrl+O / Ctrl+S"),
@@ -595,22 +438,29 @@ impl eframe::App for Aplikasi {
             self.pintasan = true;
         }
 
-        egui::Panel::top("menu").show(ui, |ui| {
-            self.menu(ui);
-            self.bilah_alat(ui);
-            if let Some((j, _)) = &self.memuat {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label(format!("Membuka {}…", j.file_name().unwrap_or_default().to_string_lossy()));
-                });
-            }
+        egui::Panel::top("pita").frame(egui::Frame::new()).show(ui, |ui| {
+            self.pita(ui);
         });
 
-        egui::Panel::bottom("status").show(ui, |ui| {
-            ui.horizontal(|ui| match &self.dimuat {
-                Some(d) => {
-                    ui.label(self.kanvas.petunjuk(Some(d)));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        egui::Panel::bottom("status").frame(egui::Frame::new().fill(pita::KREM).inner_margin(egui::Margin::symmetric(8, 3))).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                if let Some((j, _)) = &self.memuat {
+                    ui.spinner();
+                    ui.label(format!("Membuka {}…", j.file_name().unwrap_or_default().to_string_lossy()));
+                } else if let Some(d) = &self.dimuat {
+                    let g = &d.gambar;
+                    ui.label(format!("{} · entitas {} · dilewati {} · muat {} ms · gambar {:.1} ms", g.jenis, g.entitas, g.jumlah_dilewati(), d.waktu_muat_ms, self.kanvas.waktu_gambar_ms));
+                } else {
+                    ui.label("Buka berkas DWG atau DXF (Ctrl+O), atau seret berkasnya ke jendela ini.");
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if let Some(d) = &self.dimuat {
+                        let s = d.gambar.satuan;
+                        let xy = self.kanvas.kursor_dunia.map(|k| format!("X {}   Y {}", inti::satuan::angka(k[0], 3), inti::satuan::angka(k[1], 3))).unwrap_or_default();
+                        ui.add_sized([210.0, 18.0], egui::Label::new(egui::RichText::new(xy).monospace()));
+                        ui.separator();
+                        ui.label(inti::satuan::nama(s));
+                        ui.separator();
                         // Tombol mode seperti bilah status AutoCAD
                         let t = &mut self.kanvas.tangkap;
                         let mut ubah = false;
@@ -621,70 +471,77 @@ impl eframe::App for Aplikasi {
                             t.simpan();
                         }
                         ui.separator();
-                        let g = &d.gambar;
-                        ui.label(egui::RichText::new(format!(
-                            "{} · {} · entitas {} · dilewati {} · muat {} ms · gambar {:.1} ms",
-                            g.jenis,
-                            inti::satuan::nama(g.satuan),
-                            g.entitas,
-                            g.jumlah_dilewati(),
-                            d.waktu_muat_ms,
-                            self.kanvas.waktu_gambar_ms
-                        ))
-                        .weak());
-                        if !self.lisensi {
-                            ui.label(egui::RichText::new("Versi gratis: buka dan ukur").color(Color32::from_rgb(0xe0, 0xa0, 0x30)));
-                        }
-                    });
-                }
-                None => {
-                    ui.label("Buka berkas DWG atau DXF (Ctrl+O), atau seret berkasnya ke jendela ini.");
-                }
+                    }
+                    let (teks, warna) = if self.lisensi { ("Lisensi aktif", pita::TEAL) } else { ("Versi gratis: buka dan ukur — Aktivasi…", Color32::from_rgb(0xC0, 0x60, 0x00)) };
+                    if ui.add(egui::Button::new(egui::RichText::new(teks).color(warna)).frame(false)).clicked() {
+                        self.buka_aktivasi();
+                    }
+                });
             });
         });
 
-        if let Some(d) = &mut self.dimuat {
-            let mut pilih_lapisan = None;
-            egui::Panel::left("lapisan").resizable(true).default_size(200.0).show(ui, |ui| {
-                ui.heading("Lapisan");
-                ui.horizontal(|ui| {
-                    if ui.small_button("Semua hidup").clicked() {
-                        d.gambar.lapisan.iter_mut().for_each(|l| l.tampil = true);
-                    }
-                    if ui.small_button("Semua mati").clicked() {
-                        d.gambar.lapisan.iter_mut().for_each(|l| l.tampil = false);
-                    }
-                });
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    for (i, l) in d.gambar.lapisan.iter_mut().enumerate() {
-                        ui.horizontal(|ui| {
-                            let (r, _) = ui.allocate_exact_size(Vec2::splat(12.0), Sense::hover());
-                            ui.painter().rect_filled(r, 2.0, Color32::from_rgb(l.warna[0], l.warna[1], l.warna[2]));
-                            let aktif = i == self.kanvas.lapisan_aktif;
-                            let teks = if aktif { egui::RichText::new(&l.nama).strong() } else { egui::RichText::new(&l.nama) };
-                            ui.checkbox(&mut l.tampil, teks).context_menu(|ui| {
-                                if ui.button("Jadikan lapisan aktif").clicked() {
-                                    self.kanvas.lapisan_aktif = i;
-                                }
-                                if ui.button("Pilih semua objeknya").clicked() {
-                                    pilih_lapisan = Some(i);
-                                }
-                            });
-                        });
-                    }
-                });
-            });
-            if let Some(i) = pilih_lapisan {
-                self.kanvas.pilih_lapisan(d, i);
-            }
+        if self.dimuat.is_some() {
+            egui::Panel::bottom("hasil").resizable(true).default_size(110.0).show(ui, |ui| self.panel_hasil(ui));
         }
-        egui::Panel::right("info").resizable(true).default_size(220.0).show(ui, |ui| self.panel_info(ui));
+
+        egui::Panel::right("panel_kanan").resizable(true).default_size(250.0).show(ui, |ui| {
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                let judul = |t: &str| egui::RichText::new(t).strong().color(pita::TEAL);
+                egui::CollapsingHeader::new(judul("Instruktur")).default_open(true).show(ui, |ui| {
+                    let teks = self.kanvas.petunjuk(self.dimuat.as_ref());
+                    let teks = if teks.is_empty() { "Buka berkas DWG/DXF untuk mulai (Ctrl+O), atau seret berkas ke kanvas.".to_string() } else { teks };
+                    egui::Frame::new().fill(pita::GADING).inner_margin(6).corner_radius(4).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(teks);
+                    });
+                });
+                if self.dimuat.is_some() {
+                    let n = self.kanvas.pilihan.len();
+                    let info = if n > 1 { format!("Info Entitas — {n} objek") } else { "Info Entitas".into() };
+                    egui::CollapsingHeader::new(judul(&info)).id_salt("info").default_open(true).show(ui, |ui| self.panel_info(ui));
+                }
+                let mut pilih_lapisan = None;
+                if let Some(d) = &mut self.dimuat {
+                    egui::CollapsingHeader::new(judul(&format!("Lapisan ({})", d.gambar.lapisan.len()))).id_salt("lapisan").default_open(true).show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            if ui.small_button("Semua hidup").clicked() {
+                                d.gambar.lapisan.iter_mut().for_each(|l| l.tampil = true);
+                            }
+                            if ui.small_button("Semua mati").clicked() {
+                                d.gambar.lapisan.iter_mut().for_each(|l| l.tampil = false);
+                            }
+                        });
+                        for (i, l) in d.gambar.lapisan.iter_mut().enumerate() {
+                            ui.horizontal(|ui| {
+                                let (r, _) = ui.allocate_exact_size(Vec2::splat(12.0), Sense::hover());
+                                ui.painter().rect_filled(r, 2.0, Color32::from_rgb(l.warna[0], l.warna[1], l.warna[2]));
+                                ui.painter().rect_stroke(r, 2.0, egui::Stroke::new(1.0, Color32::from_gray(150)), egui::StrokeKind::Inside);
+                                let aktif = i == self.kanvas.lapisan_aktif;
+                                let teks = if aktif { egui::RichText::new(&l.nama).strong() } else { egui::RichText::new(&l.nama) };
+                                ui.checkbox(&mut l.tampil, teks).context_menu(|ui| {
+                                    if ui.button("Jadikan lapisan aktif").clicked() {
+                                        self.kanvas.lapisan_aktif = i;
+                                    }
+                                    if ui.button("Pilih semua objeknya").clicked() {
+                                        pilih_lapisan = Some(i);
+                                    }
+                                });
+                            });
+                        }
+                    });
+                }
+                if let (Some(i), Some(d)) = (pilih_lapisan, &mut self.dimuat) {
+                    self.kanvas.pilih_lapisan(d, i);
+                }
+            });
+        });
 
         egui::CentralPanel::default().show(ui, |ui| match &mut self.dimuat {
             Some(d) => self.kanvas.tampil(ui, d),
             None => {
                 ui.centered_and_justified(|ui| {
-                    if ui.button("Buka gambar…").clicked() {
+                    let r = ui.add(egui::Button::new(egui::RichText::new("Buka gambar DWG/DXF…").size(16.0).color(pita::TEAL)).min_size(Vec2::new(240.0, 44.0)));
+                    if r.clicked() {
                         self.pilih_berkas();
                     }
                 });

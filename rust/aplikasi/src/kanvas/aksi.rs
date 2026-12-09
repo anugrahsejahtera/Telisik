@@ -544,6 +544,7 @@ impl Kanvas {
         }
 
         let kursor = respons.hover_pos().map(|k| self.ke_dunia(rect, k));
+        self.kursor_dunia = kursor.or(self.kursor_dunia);
         let acuan = self.titik.last().copied().or(self.grip.map(|g| g.titik));
         self.tangkapan = match kursor {
             Some(p) if self.alat.berbasis_titik() || self.grip.is_some() => self.cari_tangkapan(d, p, acuan),
