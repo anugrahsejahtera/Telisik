@@ -1,14 +1,17 @@
 PUSTAKA PIHAK KETIGA DALAM TELISIK
 ==================================
 
-libdxfrw — pembaca dan penulis DWG/DXF
+libdxfrw — pembaca DWG (di dalam telisik-dwg.exe)
   Lisensi : GNU GPL versi 2 (lisensi/GPL-2.0.txt)
   Sumber  : https://github.com/LibreCAD/libdxfrw, commit d68fb1e
             ditambah patch di folder patches/ repo TELISIK
             (libdxfrw-dimensi-salin-handle.patch: menyalin handle gaya dan blok
             saat objek dimensi disalin).
-  Ditautkan statis ke telisik.exe, telisik-mcp.exe, telisik-cek.exe,
-  dan telisik-uji-sunting.exe.
+  Hanya ditautkan ke telisik-dwg.exe, program terpisah berlisensi GPL v2
+  yang mengubah DWG menjadi DXF. Kode sumber lengkap telisik-dwg.exe beserta
+  libdxfrw dan patch-nya ada di sumber/telisik-dwg-sumber.zip.
+  telisik.exe, telisik-mcp.exe, telisik-cek.exe, dan telisik-uji-sunting.exe
+  tidak memuat libdxfrw; DXF dibaca oleh pengurai buatan TELISIK sendiri.
 
 Qt 6 (Core, Gui, Widgets, PrintSupport, Svg, serta plugin platform)
   Lisensi : GNU LGPL versi 3 (lisensi/LGPL-3.0.txt, lisensi/GPL-3.0.txt)

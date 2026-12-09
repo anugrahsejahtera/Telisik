@@ -1,6 +1,15 @@
 # Rancangan Fase P — telisik.exe bebas GPL
 
-Status: **rancangan, menunggu persetujuan Pak Fir** (belum ada kode yang diubah).
+Status: **dilaksanakan** (disetujui Pak Fir 9 Des 2026). Catatan pelaksanaan:
+
+- MLINE dari DWG diterima hilang (penulis DXF libdxfrw tidak menulisnya).
+- Sudut MTEXT kode 50 ternyata derajat (seperti tulisan AutoCAD), bukan radian.
+- telisik-dwg memberi nomor blok anonim `*U`/`*E` yang tersimpan tanpa nomor dan
+  menyambung INSERT lewat handle; tanpa ini sisipan blok dinamis hilang dari DXF.
+- Catatan konversi ("Tidak ikut terkonversi: ...") hanya ditampilkan saat menyimpan,
+  tidak saat membuka DWG.
+- Hasil uji: 19 berkas DXF/DWG di `_kirim/` identik dengan pembaca lama (angka dan
+  gambar); `telisik-uji-e23` lolos semua, termasuk asrama.dwg yang dulu gagal.
 
 ## Tujuan
 
