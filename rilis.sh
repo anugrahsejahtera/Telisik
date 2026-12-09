@@ -4,6 +4,8 @@
 # Versi diambil dari project(VERSION) di CMakeLists.txt; naikkan di sana dan commit dulu.
 set -euo pipefail
 cd "$(dirname "$0")"
+# Git for Windows membaca setelan (nama, email) dari profil Windows, bukan HOME milik MSYS2
+export HOME=$(cygpath -u "$USERPROFILE")
 
 REPO=anugrahsejahtera/Telisik
 AKUN=anugrahsejahtera
