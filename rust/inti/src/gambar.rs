@@ -147,7 +147,19 @@ fn versi_dwg(kepala: &[u8; 6]) -> &'static str {
 }
 
 fn baca_dxf(jalur: &Path) -> Result<Gambar, String> {
-    let d = Drawing::load_file(jalur).map_err(|e| format!("DXF tidak dapat dibaca: {e}"))?;
+    let d = match Drawing::load_file(jalur) {
+        // Satu teks bukan UTF-8 sah (libdxfrw kadang menulis bita mentah) membuat crate
+        // menolak seluruh berkas; muat ulang dengan bita rusak diganti tanda �.
+        // shortcut: penggantian anggap UTF-8, jadi DXF lama ber-codepage ANSI kehilangan huruf
+        // non-ASCII-nya pada jalur cadangan ini saja.
+        Err(dxf::DxfError::MalformedString) => {
+            let bita = std::fs::read(jalur).map_err(|e| format!("DXF tidak dapat dibaca: {e}"))?;
+            let teks = String::from_utf8_lossy(&bita).into_owned();
+            Drawing::load_with_encoding(&mut teks.as_bytes(), encoding_rs::UTF_8)
+        }
+        hasil => hasil,
+    }
+    .map_err(|e| format!("DXF tidak dapat dibaca: {e}"))?;
     let mut p = Penyusun { g: Gambar::default(), indeks_lapisan: HashMap::new(), blok: HashMap::new() };
     for l in d.layers() {
         let warna = l.color.index().map(aci_ke_rgb).unwrap_or([255, 255, 255]);

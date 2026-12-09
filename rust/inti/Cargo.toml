@@ -6,3 +6,4 @@ publish.workspace = true
 
 [dependencies]
 dxf = "0.6.2"
+encoding_rs = "=0.8.44"
