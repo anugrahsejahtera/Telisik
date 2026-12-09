@@ -1739,7 +1739,7 @@ dependencies = [
 
 [[package]]
 name = "inti"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "cc",
  "dxf",
@@ -3417,7 +3417,7 @@ dependencies = [
 
 [[package]]
 name = "telisik"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "eframe",
  "embed-resource",
@@ -3427,14 +3427,14 @@ dependencies = [
 
 [[package]]
 name = "telisik-cek"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "inti",
 ]
 
 [[package]]
 name = "telisik-mcp"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "ab_glyph",
  "base64",
