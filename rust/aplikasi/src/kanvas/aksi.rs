@@ -84,47 +84,40 @@ impl Kanvas {
             self.atur_alat(Alat::Salin);
         }
         let n = Modifiers::NONE;
-        for (k, a) in [
-            (Key::Space, Alat::Pilih),
-            (Key::H, Alat::Geser),
-            (Key::Z, Alat::Zoom),
-            (Key::T, Alat::Meteran),
-            (Key::L, Alat::Garis),
-            (Key::P, Alat::Polyline),
-            (Key::R, Alat::Persegi),
-            (Key::C, Alat::Lingkaran),
-            (Key::A, Alat::Busur),
-            (Key::X, Alat::Teks),
-            (Key::M, Alat::Pindah),
-            (Key::O, Alat::Salin),
-            (Key::Q, Alat::Putar),
-            (Key::S, Alat::Skala),
-            (Key::I, Alat::Cermin),
-        ] {
-            if tekan(n, k) {
-                self.atur_alat(a);
-            }
-        }
         if tekan(n, Key::Escape) {
             self.batal();
+            self.pesan.clear();
         }
         if tekan(n, Key::Delete) {
             self.hapus_pilihan(d);
         }
-        if tekan(n, Key::Enter) {
+        // Enter dan Spasi menjalankan baris perintah, seperti AutoCAD
+        if tekan(n, Key::Enter) | tekan(n, Key::Space) {
             self.selesai(d);
         }
-        if tekan(n, Key::F3) {
-            self.tangkap.aktif = !self.tangkap.aktif;
-            self.tangkap.simpan();
+        let t = &mut self.tangkap;
+        let mut ubah = false;
+        for (k, f) in [(Key::F3, &mut t.aktif), (Key::F7, &mut t.grid), (Key::F8, &mut t.ortho), (Key::F9, &mut t.snap), (Key::F10, &mut t.polar)] {
+            if tekan(n, k) {
+                *f = !*f;
+                ubah = true;
+            }
+        }
+        if ubah {
+            if t.ortho && t.polar {
+                t.polar = false; // seperti AutoCAD: ortho dan polar tidak hidup bersamaan
+            }
+            t.simpan();
         }
         if tekan(n, Key::Backspace) && self.ketikan.pop().is_none() && matches!(self.alat, Alat::Polyline | Alat::Luas) {
             self.titik.pop();
         }
-        // Angka yang diketik untuk ukuran tepat
-        if self.alat.berbasis_titik() && !self.titik.is_empty() {
-            let teks: String = ctx.input(|i| i.events.iter().filter_map(|e| if let egui::Event::Text(t) = e { Some(t.clone()) } else { None }).collect());
-            self.ketikan.extend(teks.chars().filter(|c| c.is_ascii_digit() || ".,;-".contains(*c)));
+        // Baris perintah: huruf, angka, dan tanda koordinat
+        let teks: String = ctx.input(|i| i.events.iter().filter_map(|e| if let egui::Event::Text(t) = e { Some(t.clone()) } else { None }).collect());
+        let baru: String = teks.chars().filter(|c| c.is_ascii_alphanumeric() || ".,;-@<".contains(*c)).map(|c| c.to_ascii_uppercase()).collect();
+        if !baru.is_empty() {
+            self.ketikan.push_str(&baru);
+            self.pesan.clear();
         }
     }
 
@@ -349,23 +342,41 @@ impl Kanvas {
                 self.catat_hasil("Luas", t);
                 self.titik.clear();
             }
+            Alat::Pilih if self.titik.is_empty() && self.grip.is_none() => {
+                // Enter kosong mengulang perintah terakhir
+                if let Some(a) = self.perintah_terakhir {
+                    self.atur_alat(a);
+                }
+            }
             _ => self.titik.clear(),
         }
     }
 
     fn terapkan_ketikan(&mut self, d: &mut Dimuat) {
-        let teks = std::mem::take(&mut self.ketikan).replace(',', ".");
-        let angka: Vec<f64> = teks.split(';').filter_map(|x| x.trim().parse().ok()).collect();
-        let (Some(&v), Some(&p)) = (angka.first(), self.titik.last()) else { return };
-        // Arah dari titik terakhir ke kursor; bila tidak ada, sumbu X
+        let teks = std::mem::take(&mut self.ketikan);
+        if teks.starts_with(|c: char| c.is_ascii_alphabetic()) {
+            self.jalankan_perintah(d, &teks);
+            return;
+        }
+        let akhir = self.titik.last().copied().or(self.grip.map(|g| g.titik));
+        if let Some(q) = urai_titik(&teks, akhir) {
+            if self.alat.berbasis_titik() || self.grip.is_some() {
+                self.klik(d, q, q, false, false);
+            }
+            return;
+        }
+        let (Ok(v), Some(p)) = (teks.parse::<f64>(), self.titik.last().copied()) else {
+            self.pesan = format!("Masukan tidak dikenal: {teks}");
+            return;
+        };
+        // Jarak langsung: dari titik terakhir ke arah kursor (ikut ortho/polar)
         let arah = self.arah_kursor.map(|k| [k[0] - p[0], k[1] - p[1]]).filter(|a| a[0].hypot(a[1]) > 1e-12).unwrap_or([1.0, 0.0]);
         let l = arah[0].hypot(arah[1]);
         let sepanjang = [p[0] + arah[0] / l * v, p[1] + arah[1] / l * v];
         match self.alat {
-            Alat::Garis | Alat::Polyline | Alat::Pindah | Alat::Salin | Alat::Meteran => self.klik(d, sepanjang, sepanjang, false, false),
+            Alat::Garis | Alat::Polyline | Alat::Pindah | Alat::Salin | Alat::Meteran | Alat::Luas => self.klik(d, sepanjang, sepanjang, false, false),
             Alat::Persegi => {
-                let t = angka.get(1).copied().unwrap_or(v);
-                let q = [p[0] + if arah[0] < 0.0 { -v } else { v }, p[1] + if arah[1] < 0.0 { -t } else { t }];
+                let q = [p[0] + v * arah[0].signum(), p[1] + v * arah[1].signum()];
                 self.klik(d, q, q, false, false);
             }
             Alat::Lingkaran => self.klik(d, [p[0] + v, p[1]], [p[0] + v, p[1]], false, false),
@@ -375,6 +386,38 @@ impl Kanvas {
                 self.terapkan_ubah(d, m, false);
             }
             _ => {}
+        }
+    }
+
+    /// Perintah huruf dari baris perintah.
+    fn jalankan_perintah(&mut self, d: &mut Dimuat, t: &str) {
+        let n = self.titik.len();
+        match (t, self.alat) {
+            ("U", Alat::Garis) if n >= 2 => {
+                self.urungkan(d);
+                self.titik.pop();
+            }
+            ("U", Alat::Polyline | Alat::Luas) if n > 0 => {
+                self.titik.pop();
+            }
+            ("C", Alat::Garis) if n >= 3 => {
+                let awal = self.titik[0];
+                self.klik(d, awal, awal, false, false);
+                self.titik.clear();
+            }
+            ("C", Alat::Polyline) if n >= 3 => {
+                let simpul = std::mem::take(&mut self.titik);
+                self.tambah(d, EntitasBaru::Polyline { simpul, tutup: true });
+            }
+            ("U" | "UNDO", _) => self.urungkan(d),
+            ("REDO", _) => self.ulangi(d),
+            ("E" | "ERASE" | "HAPUS", _) if self.pilihan.is_empty() => self.pesan = "Hapus: pilih objek dulu, lalu ketik E.".into(),
+            ("E" | "ERASE" | "HAPUS", _) => self.hapus_pilihan(d),
+            ("ZE" | "ZA", _) => self.perlu_pas = true,
+            _ => match Alat::dari_perintah(t) {
+                Some(a) => self.atur_alat(a),
+                None => self.pesan = format!("Perintah tidak dikenal: {t}"),
+            },
         }
     }
 
@@ -510,6 +553,22 @@ impl Kanvas {
             self.seret_kotak = None;
         }
 
+        // Grid (F7)
+        if self.tangkap.grid {
+            let g = self.jarak_grid();
+            let (a, z) = self.batas_tampilan();
+            let (i0, i1, j0, j1) = ((a[0] / g).ceil() as i64, (z[0] / g).floor() as i64, (a[1] / g).ceil() as i64, (z[1] / g).floor() as i64);
+            if (i1 - i0 + 1) * (j1 - j0 + 1) <= 40_000 {
+                let w = if self.latar_gelap { Color32::from_gray(80) } else { Color32::from_gray(190) };
+                for i in i0..=i1 {
+                    for j in j0..=j1 {
+                        let c = self.ke_layar(rect, [i as f64 * g, j as f64 * g]);
+                        lukis.rect_filled(Rect::from_center_size(c, Vec2::splat(if i % 5 == 0 && j % 5 == 0 { 2.0 } else { 1.0 })), 0.0, w);
+                    }
+                }
+            }
+        }
+
         // Gambar
         let mulai = Instant::now();
         let tampak_a = self.ke_dunia(rect, rect.left_bottom());
@@ -623,12 +682,40 @@ impl Kanvas {
                     lukis.rect_stroke(Rect::from_center_size(c, Vec2::splat(8.0)), 4.0, st, egui::StrokeKind::Middle);
                     "pada garis"
                 }
-                JenisTangkap::Sumbu => {
+                JenisTangkap::Potong => {
+                    lukis.line_segment([c - Vec2::splat(6.0), c + Vec2::splat(6.0)], st);
+                    lukis.line_segment([c + Vec2::new(-6.0, 6.0), c + Vec2::new(6.0, -6.0)], st);
+                    "potong"
+                }
+                JenisTangkap::TegakLurus => {
+                    lukis.add(Shape::line(vec![c + Vec2::new(-6.0, -6.0), c + Vec2::new(-6.0, 6.0), c + Vec2::new(6.0, 6.0)], st));
+                    lukis.add(Shape::line(vec![c + Vec2::new(-6.0, 0.0), c, c + Vec2::new(0.0, 6.0)], st));
+                    "tegak lurus"
+                }
+                JenisTangkap::Kuadran => {
+                    lukis.add(Shape::closed_line(vec![c + Vec2::new(0.0, -7.0), c + Vec2::new(7.0, 0.0), c + Vec2::new(0.0, 7.0), c + Vec2::new(-7.0, 0.0)], st));
+                    "kuadran"
+                }
+                JenisTangkap::Singgung => {
+                    lukis.circle_stroke(c, 5.0, st);
+                    lukis.line_segment([c + Vec2::new(-7.0, -5.0), c + Vec2::new(7.0, -5.0)], st);
+                    "singgung"
+                }
+                JenisTangkap::Ortho | JenisTangkap::Polar(_) => {
                     if let Some(a) = acuan {
                         lukis.extend(Shape::dashed_line(&[self.ke_layar(rect, a), c], st, 4.0, 4.0));
                     }
-                    "sumbu"
+                    ""
                 }
+                JenisTangkap::Grid => {
+                    lukis.circle_filled(c, 2.5, w);
+                    ""
+                }
+            };
+            let nama = match (j, acuan) {
+                (JenisTangkap::Polar(s), Some(a)) => format!("polar {} < {}°", satuan::angka(panjang(a, p), 2), satuan::angka(s, 0)),
+                (JenisTangkap::Ortho, Some(a)) => format!("ortho {}", satuan::angka(panjang(a, p), 2)),
+                _ => nama.to_string(),
             };
             lukis.text(c + Vec2::new(9.0, 9.0), egui::Align2::LEFT_TOP, nama, egui::FontId::proportional(11.0), w);
         }
@@ -708,5 +795,43 @@ impl Kanvas {
         } else if batal {
             self.teks_tunda = None;
         }
+    }
+}
+
+/// Koordinat yang diketik: `x,y`, `@dx,dy`, `jarak<sudut`, `@jarak<sudut` (titik desimal, sudut derajat).
+/// `;` diterima sebagai pemisah selain koma. `@` saja = titik terakhir.
+fn urai_titik(teks: &str, akhir: Option<Titik>) -> Option<Titik> {
+    let (relatif, isi) = match teks.strip_prefix('@') {
+        Some(s) => (true, s),
+        None => (false, teks),
+    };
+    let dasar = if relatif { akhir.unwrap_or([0.0, 0.0]) } else { [0.0, 0.0] };
+    if relatif && isi.is_empty() {
+        return Some(dasar);
+    }
+    let v = if let Some((j, s)) = isi.split_once('<') {
+        let (j, s): (f64, f64) = (j.parse().ok()?, s.parse().ok()?);
+        [j * s.to_radians().cos(), j * s.to_radians().sin()]
+    } else {
+        let (x, y) = isi.split_once([',', ';'])?;
+        [x.parse().ok()?, y.parse().ok()?]
+    };
+    Some([dasar[0] + v[0], dasar[1] + v[1]])
+}
+
+#[cfg(test)]
+mod uji {
+    use super::urai_titik;
+
+    #[test]
+    fn koordinat_ketik() {
+        assert_eq!(urai_titik("100,50", Some([5.0, 5.0])), Some([100.0, 50.0]));
+        assert_eq!(urai_titik("@100,-50", Some([5.0, 5.0])), Some([105.0, -45.0]));
+        assert_eq!(urai_titik("@2.5;1", Some([0.0, 0.0])), Some([2.5, 1.0]));
+        let p = urai_titik("@10<90", Some([1.0, 1.0])).unwrap();
+        assert!((p[0] - 1.0).abs() < 1e-9 && (p[1] - 11.0).abs() < 1e-9);
+        assert_eq!(urai_titik("@", Some([3.0, 4.0])), Some([3.0, 4.0]));
+        assert_eq!(urai_titik("250", None), None); // jarak langsung, bukan titik
+        assert_eq!(urai_titik("1,2,3", None), None);
     }
 }

@@ -66,22 +66,11 @@ struct Aplikasi {
     boleh_tutup: bool,
 }
 
-const ALAT: [(&str, &[(Alat, &str)]); 4] = [
-    ("Navigasi", &[(Alat::Pilih, "Spasi"), (Alat::Geser, "H"), (Alat::Zoom, "Z")]),
-    (
-        "Ukur",
-        &[
-            (Alat::Meteran, "T"),
-            (Alat::Luas, ""),
-            (Alat::Koordinat, ""),
-            (Alat::JariJari, ""),
-            (Alat::Diameter, ""),
-            (Alat::Sudut, ""),
-            (Alat::PanjangBusur, ""),
-        ],
-    ),
-    ("Gambar", &[(Alat::Garis, "L"), (Alat::Polyline, "P"), (Alat::Persegi, "R"), (Alat::Lingkaran, "C"), (Alat::Busur, "A"), (Alat::Teks, "X")]),
-    ("Ubah", &[(Alat::Pindah, "M"), (Alat::Salin, "O / Ctrl+M"), (Alat::Putar, "Q"), (Alat::Skala, "S"), (Alat::Cermin, "I (Ctrl = hapus asli)")]),
+const ALAT: [(&str, &[Alat]); 4] = [
+    ("Navigasi", &[Alat::Pilih, Alat::Geser, Alat::Zoom]),
+    ("Ukur", &[Alat::Meteran, Alat::Luas, Alat::Koordinat, Alat::JariJari, Alat::Diameter, Alat::Sudut, Alat::PanjangBusur]),
+    ("Gambar", &[Alat::Garis, Alat::Polyline, Alat::Persegi, Alat::Lingkaran, Alat::Busur, Alat::Teks]),
+    ("Ubah", &[Alat::Pindah, Alat::Salin, Alat::Putar, Alat::Skala, Alat::Cermin]),
 ];
 
 impl Aplikasi {
@@ -260,8 +249,17 @@ impl Aplikasi {
                     ubah |= ui.checkbox(&mut t.tengah, "Tengah").changed();
                     ubah |= ui.checkbox(&mut t.pusat, "Pusat").changed();
                     ubah |= ui.checkbox(&mut t.sisip, "Titik teks").changed();
-                    ubah |= ui.checkbox(&mut t.pada_garis, "Pada garis").changed();
+                    ubah |= ui.checkbox(&mut t.pada_garis, "Pada garis (terdekat)").changed();
+                    ubah |= ui.checkbox(&mut t.potong, "Titik potong").changed();
+                    ubah |= ui.checkbox(&mut t.tegak_lurus, "Tegak lurus").changed();
+                    ubah |= ui.checkbox(&mut t.kuadran, "Kuadran").changed();
+                    ubah |= ui.checkbox(&mut t.singgung, "Singgung").changed();
                 });
+                ui.separator();
+                ubah |= ui.checkbox(&mut t.ortho, "Ortho  (F8)").changed();
+                ubah |= ui.checkbox(&mut t.polar, "Polar 15°  (F10)").changed();
+                ubah |= ui.checkbox(&mut t.grid, "Grid  (F7)").changed();
+                ubah |= ui.checkbox(&mut t.snap, "Snap ke grid  (F9)").changed();
                 if ubah {
                     t.simpan();
                 }
@@ -305,8 +303,8 @@ impl Aplikasi {
         ui.horizontal_wrapped(|ui| {
             for (grup, daftar) in ALAT {
                 ui.label(egui::RichText::new(grup).weak());
-                for (a, kunci) in daftar.iter() {
-                    let teks = if kunci.is_empty() { a.nama().to_string() } else { format!("{} ({kunci})", a.nama()) };
+                for a in daftar.iter() {
+                    let teks = if a.alias().is_empty() { a.nama().to_string() } else { format!("{} (ketik {})", a.nama(), a.alias().join(" / ")) };
                     let terkunci = a.sunting() && !self.lisensi;
                     let r = ui.selectable_label(self.kanvas.alat == *a, a.nama()).on_hover_text(if terkunci { format!("{teks} — perlu lisensi") } else { teks });
                     if r.clicked() {
@@ -433,9 +431,9 @@ impl Aplikasi {
             egui::Window::new("Pintasan").open(&mut self.pintasan).show(ctx, |ui| {
                 egui::Grid::new("pintasan").striped(true).show(ui, |ui| {
                     for (_, daftar) in ALAT {
-                        for (a, k) in daftar.iter().filter(|(_, k)| !k.is_empty()) {
+                        for a in daftar.iter().filter(|a| !a.alias().is_empty()) {
                             ui.label(a.nama());
-                            ui.label(*k);
+                            ui.label(format!("{} lalu Enter/Spasi", a.alias().join(" / ")));
                             ui.end_row();
                         }
                     }
@@ -443,11 +441,15 @@ impl Aplikasi {
                         ("Buka / Simpan", "Ctrl+O / Ctrl+S"),
                         ("Urungkan / Ulangi", "Ctrl+Z / Ctrl+Y"),
                         ("Pilih semua / Hapus", "Ctrl+A / Del"),
-                        ("Selesai / Batal", "Enter, klik kanan / Esc"),
-                        ("Tangkap titik hidup/mati", "F3"),
+                        ("Hapus / Urungkan / Ulangi (baris perintah)", "E / U / REDO"),
+                        ("Selesai / Batal", "Enter, Spasi, klik kanan / Esc"),
+                        ("Ulangi perintah terakhir", "Enter atau Spasi kosong"),
+                        ("Garis: urungkan ruas / tutup", "U / C lalu Enter"),
+                        ("Salin (Ctrl+M) / Cermin hapus asli", "Ctrl+M / tahan Ctrl"),
+                        ("Zoom semua", "ZE lalu Enter, atau klik ganda roda"),
+                        ("Tangkap titik / Grid / Ortho / Snap / Polar", "F3 / F7 / F8 / F9 / F10"),
                         ("Geser tampilan", "seret roda tetikus"),
-                        ("Zoom semua", "klik ganda roda"),
-                        ("Ukuran tepat", "ketik angka lalu Enter"),
+                        ("Titik tepat", "x,y · @dx,dy · @jarak<sudut · jarak (ke arah kursor)"),
                     ] {
                         ui.label(n);
                         ui.label(k);
@@ -588,6 +590,16 @@ impl eframe::App for Aplikasi {
                 Some(d) => {
                     ui.label(self.kanvas.petunjuk(Some(d)));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        // Tombol mode seperti bilah status AutoCAD
+                        let t = &mut self.kanvas.tangkap;
+                        let mut ubah = false;
+                        for (nama, f) in [("POLAR", &mut t.polar), ("ORTHO", &mut t.ortho), ("OSNAP", &mut t.aktif), ("GRID", &mut t.grid), ("SNAP", &mut t.snap)] {
+                            ubah |= ui.selectable_label(*f, egui::RichText::new(nama).small()).clicked().then(|| *f = !*f).is_some();
+                        }
+                        if ubah {
+                            t.simpan();
+                        }
+                        ui.separator();
                         let g = &d.gambar;
                         ui.label(egui::RichText::new(format!(
                             "{} · {} · entitas {} · dilewati {} · muat {} ms · gambar {:.1} ms",

@@ -61,6 +61,60 @@ impl Alat {
             Alat::Cermin => "Cermin",
         }
     }
+    /// Alias perintah ala AutoCAD (diketik lalu Enter/Spasi); nama Indonesia juga diterima.
+    pub fn alias(self) -> &'static [&'static str] {
+        match self {
+            Alat::Pilih => &[],
+            Alat::Geser => &["P", "PAN"],
+            Alat::Zoom => &["Z", "ZOOM"],
+            Alat::Meteran => &["DI", "DIST"],
+            Alat::Luas => &["AA", "AREA"],
+            Alat::Koordinat => &["ID"],
+            Alat::JariJari => &["DRA"],
+            Alat::Diameter => &["DDI"],
+            Alat::Sudut => &["DAN"],
+            Alat::PanjangBusur => &["LEN"],
+            Alat::Garis => &["L", "LINE"],
+            Alat::Polyline => &["PL", "PLINE"],
+            Alat::Persegi => &["REC", "RECTANG"],
+            Alat::Lingkaran => &["C", "CIRCLE"],
+            Alat::Busur => &["A", "ARC"],
+            Alat::Teks => &["DT", "T", "TEXT"],
+            Alat::Pindah => &["M", "MOVE"],
+            Alat::Salin => &["CO", "CP", "COPY"],
+            Alat::Putar => &["RO", "ROTATE"],
+            Alat::Skala => &["SC", "SCALE"],
+            Alat::Cermin => &["MI", "MIRROR"],
+        }
+    }
+    pub const SEMUA: [Alat; 21] = [
+        Alat::Pilih,
+        Alat::Geser,
+        Alat::Zoom,
+        Alat::Meteran,
+        Alat::Luas,
+        Alat::Koordinat,
+        Alat::JariJari,
+        Alat::Diameter,
+        Alat::Sudut,
+        Alat::PanjangBusur,
+        Alat::Garis,
+        Alat::Polyline,
+        Alat::Persegi,
+        Alat::Lingkaran,
+        Alat::Busur,
+        Alat::Teks,
+        Alat::Pindah,
+        Alat::Salin,
+        Alat::Putar,
+        Alat::Skala,
+        Alat::Cermin,
+    ];
+    /// Alat dari teks perintah (alias AutoCAD atau nama Indonesia tanpa spasi/tanda).
+    pub fn dari_perintah(t: &str) -> Option<Alat> {
+        let bersih = |n: &str| n.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_uppercase();
+        Alat::SEMUA.into_iter().find(|a| a.alias().contains(&t) || bersih(a.nama()) == t)
+    }
     pub fn gambar(self) -> bool {
         matches!(self, Alat::Garis | Alat::Polyline | Alat::Persegi | Alat::Lingkaran | Alat::Busur | Alat::Teks)
     }
@@ -76,14 +130,21 @@ impl Alat {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq)]
 enum JenisTangkap {
     Ujung,
     Tengah,
     Pusat,
     Sisip,
     PadaGaris,
-    Sumbu,
+    Potong,
+    TegakLurus,
+    Kuadran,
+    Singgung,
+    /// Bantuan tanpa objek: ortho, polar (sudut derajat), grid.
+    Ortho,
+    Polar(f64),
+    Grid,
 }
 
 pub struct Tangkap {
@@ -93,6 +154,15 @@ pub struct Tangkap {
     pub pusat: bool,
     pub sisip: bool,
     pub pada_garis: bool,
+    pub potong: bool,
+    pub tegak_lurus: bool,
+    pub kuadran: bool,
+    pub singgung: bool,
+    /// F8, F10, F7, F9
+    pub ortho: bool,
+    pub polar: bool,
+    pub grid: bool,
+    pub snap: bool,
 }
 
 impl Tangkap {
@@ -104,6 +174,14 @@ impl Tangkap {
             pusat: setelan::bool("tangkap/pusat", true),
             sisip: setelan::bool("tangkap/sisip", true),
             pada_garis: setelan::bool("tangkap/padaGaris", true),
+            potong: setelan::bool("tangkap/potong", true),
+            tegak_lurus: setelan::bool("tangkap/tegakLurus", true),
+            kuadran: setelan::bool("tangkap/kuadran", true),
+            singgung: setelan::bool("tangkap/singgung", false),
+            ortho: setelan::bool("bantu/ortho", false),
+            polar: setelan::bool("bantu/polar", true),
+            grid: setelan::bool("bantu/grid", false),
+            snap: setelan::bool("bantu/snap", false),
         }
     }
     pub fn simpan(&self) {
@@ -113,6 +191,14 @@ impl Tangkap {
         setelan::atur_bool("tangkap/pusat", self.pusat);
         setelan::atur_bool("tangkap/sisip", self.sisip);
         setelan::atur_bool("tangkap/padaGaris", self.pada_garis);
+        setelan::atur_bool("tangkap/potong", self.potong);
+        setelan::atur_bool("tangkap/tegakLurus", self.tegak_lurus);
+        setelan::atur_bool("tangkap/kuadran", self.kuadran);
+        setelan::atur_bool("tangkap/singgung", self.singgung);
+        setelan::atur_bool("bantu/ortho", self.ortho);
+        setelan::atur_bool("bantu/polar", self.polar);
+        setelan::atur_bool("bantu/grid", self.grid);
+        setelan::atur_bool("bantu/snap", self.snap);
     }
 }
 
@@ -171,6 +257,10 @@ pub struct Kanvas {
     /// Ukuran kanvas pada bingkai terakhir.
     pub ukuran: Vec2,
     pub pdf_kertas: inti::pdf::Kertas,
+    /// Diulang dengan Enter/Spasi kosong (seperti AutoCAD).
+    perintah_terakhir: Option<Alat>,
+    /// Pesan baris perintah (mis. perintah tidak dikenal).
+    pub pesan: String,
 }
 
 impl Default for Kanvas {
@@ -200,11 +290,15 @@ impl Default for Kanvas {
             arah_kursor: None,
             ukuran: Vec2::new(800.0, 600.0),
             pdf_kertas: inti::pdf::Kertas::A3,
+            perintah_terakhir: None,
+            pesan: String::new(),
         }
     }
 }
 
 const TOL_PIKSEL: f64 = 8.0;
+/// shortcut: kelipatan sudut polar tetap 15°, belum bisa diatur
+const SUDUT_POLAR: f64 = 15.0;
 
 impl Kanvas {
     pub fn atur_alat(&mut self, alat: Alat) {
@@ -212,6 +306,9 @@ impl Kanvas {
         self.titik.clear();
         self.ketikan.clear();
         self.grip = None;
+        if alat != Alat::Pilih {
+            self.perintah_terakhir = Some(alat);
+        }
     }
 
     pub fn batal(&mut self) {
@@ -300,90 +397,186 @@ impl Kanvas {
         terbaik.map(|(_, e)| e)
     }
 
-    /// Titik tertangkap di sekitar `p` (dunia).
+    /// Jarak grid (dunia): 1/2/5×10ⁿ, paling rapat sekitar 15 piksel.
+    /// shortcut: jarak grid mengikuti zoom, belum bisa diisi angka tetap
+    pub fn jarak_grid(&self) -> f64 {
+        let kasar = 15.0 / self.skala;
+        let e = 10f64.powf(kasar.log10().floor());
+        [1.0, 2.0, 5.0, 10.0].into_iter().map(|k| k * e).find(|v| *v >= kasar).unwrap_or(kasar)
+    }
+
+    /// Titik tertangkap di sekitar `p` (dunia): osnap dulu, lalu ortho/polar/grid, lalu pada garis.
     fn cari_tangkapan(&self, d: &Dimuat, p: Titik, acuan: Option<Titik>) -> Option<(Titik, JenisTangkap)> {
-        if !self.tangkap.aktif {
-            return None;
-        }
+        use inti::geometri::{kaki_tegak_lurus, potong_lingkaran, potong_ruas, potong_ruas_lingkaran, ruas, sudut_dalam, titik_busur, titik_singgung};
         let tol = TOL_PIKSEL * 1.5 / self.skala;
-        let mut titik: Option<(f64, Titik, JenisTangkap)> = None;
-        let mut garis: Option<(f64, Titik)> = None;
-        let mut calon = |q: Titik, j: JenisTangkap| {
-            let jarak = panjang(p, q);
-            if jarak <= tol && titik.is_none_or(|(b, ..)| jarak < b) {
-                titik = Some((jarak, q, j));
-            }
-        };
         let t = &self.tangkap;
-        for (i, (a, z)) in d.kotak.iter().enumerate() {
-            if p[0] < a[0] - tol || p[0] > z[0] + tol || p[1] < a[1] - tol || p[1] > z[1] + tol || !self.objek_tampil(d, i) {
-                continue;
-            }
-            let b = &d.gambar.objek[i].bentuk;
-            match b {
-                Bentuk::Garis(x, y) => {
-                    if t.ujung {
-                        calon(*x, JenisTangkap::Ujung);
-                        calon(*y, JenisTangkap::Ujung);
-                    }
-                    if t.tengah {
-                        calon([(x[0] + y[0]) / 2.0, (x[1] + y[1]) / 2.0], JenisTangkap::Tengah);
-                    }
+        let mut titik: Option<(f64, Titik, JenisTangkap)> = None;
+        let mut khusus: Option<(f64, Titik, JenisTangkap)> = None;
+        let mut garis: Option<(f64, Titik)> = None;
+        if t.aktif {
+            let mut calon = |q: Titik, j: JenisTangkap| {
+                let jarak = panjang(p, q);
+                if jarak <= tol && titik.is_none_or(|(b, ..)| jarak < b) {
+                    titik = Some((jarak, q, j));
                 }
-                Bentuk::Lintasan { titik: v, .. } | Bentuk::Isian(v) => {
-                    // shortcut: semua titik lintasan dianggap simpul, termasuk titik pecahan busur/spline
-                    if t.ujung {
-                        v.iter().for_each(|q| calon(*q, JenisTangkap::Ujung));
-                    }
-                    if t.tengah {
-                        let tutup = matches!(b, Bentuk::Isian(_) | Bentuk::Lintasan { tutup: true, .. });
-                        inti::geometri::ruas(v, tutup).for_each(|(x, y)| calon([(x[0] + y[0]) / 2.0, (x[1] + y[1]) / 2.0], JenisTangkap::Tengah));
-                    }
+            };
+            // Ruas dan lingkaran di dekat kursor, untuk titik potong, tegak lurus, dan singgung
+            let mut ruas_dekat: Vec<(Titik, Titik)> = Vec::new();
+            let mut lingk_dekat: Vec<(Titik, f64, f64, f64)> = Vec::new();
+            for (i, (a, z)) in d.kotak.iter().enumerate() {
+                if p[0] < a[0] - tol || p[0] > z[0] + tol || p[1] < a[1] - tol || p[1] > z[1] + tol || !self.objek_tampil(d, i) {
+                    continue;
                 }
-                Bentuk::Busur { pusat, r, awal, akhir } => {
-                    if t.pusat {
-                        calon(*pusat, JenisTangkap::Pusat);
-                    }
-                    if akhir - awal < std::f64::consts::TAU - 1e-9 {
+                let b = &d.gambar.objek[i].bentuk;
+                match b {
+                    Bentuk::Garis(x, y) => {
                         if t.ujung {
-                            calon(inti::geometri::titik_busur(*pusat, *r, *awal), JenisTangkap::Ujung);
-                            calon(inti::geometri::titik_busur(*pusat, *r, *akhir), JenisTangkap::Ujung);
+                            calon(*x, JenisTangkap::Ujung);
+                            calon(*y, JenisTangkap::Ujung);
                         }
                         if t.tengah {
-                            calon(inti::geometri::titik_busur(*pusat, *r, (awal + akhir) / 2.0), JenisTangkap::Tengah);
+                            calon([(x[0] + y[0]) / 2.0, (x[1] + y[1]) / 2.0], JenisTangkap::Tengah);
+                        }
+                        ruas_dekat.push((*x, *y));
+                    }
+                    Bentuk::Lintasan { titik: v, .. } | Bentuk::Isian(v) => {
+                        // shortcut: semua titik lintasan dianggap simpul, termasuk titik pecahan busur/spline
+                        if t.ujung {
+                            v.iter().for_each(|q| calon(*q, JenisTangkap::Ujung));
+                        }
+                        let tutup = matches!(b, Bentuk::Isian(_) | Bentuk::Lintasan { tutup: true, .. });
+                        for (x, y) in ruas(v, tutup) {
+                            if t.tengah {
+                                calon([(x[0] + y[0]) / 2.0, (x[1] + y[1]) / 2.0], JenisTangkap::Tengah);
+                            }
+                            if inti::geometri::jarak_ruas(p, x, y) <= tol {
+                                ruas_dekat.push((x, y));
+                            }
+                        }
+                    }
+                    Bentuk::Busur { pusat, r, awal, akhir } => {
+                        if t.pusat {
+                            calon(*pusat, JenisTangkap::Pusat);
+                        }
+                        if t.kuadran {
+                            for k in 0..4 {
+                                let s = k as f64 * std::f64::consts::FRAC_PI_2;
+                                if sudut_dalam(s, *awal, *akhir) {
+                                    calon(titik_busur(*pusat, *r, s), JenisTangkap::Kuadran);
+                                }
+                            }
+                        }
+                        if akhir - awal < std::f64::consts::TAU - 1e-9 {
+                            if t.ujung {
+                                calon(titik_busur(*pusat, *r, *awal), JenisTangkap::Ujung);
+                                calon(titik_busur(*pusat, *r, *akhir), JenisTangkap::Ujung);
+                            }
+                            if t.tengah {
+                                calon(titik_busur(*pusat, *r, (awal + akhir) / 2.0), JenisTangkap::Tengah);
+                            }
+                        }
+                        lingk_dekat.push((*pusat, *r, *awal, *akhir));
+                    }
+                    Bentuk::Teks { pos, .. } => {
+                        if t.sisip {
+                            calon(*pos, JenisTangkap::Sisip)
+                        }
+                    }
+                    Bentuk::Titik(q) => calon(*q, JenisTangkap::Ujung),
+                }
+                if t.pada_garis {
+                    if let Some(q) = b.titik_terdekat(p) {
+                        let jarak = panjang(p, q);
+                        if jarak <= tol && garis.is_none_or(|(g, _)| jarak < g) {
+                            garis = Some((jarak, q));
                         }
                     }
                 }
-                Bentuk::Teks { pos, .. } => {
-                    if t.sisip {
-                        calon(*pos, JenisTangkap::Sisip)
+            }
+            // shortcut: titik potong hanya dicari di antara 200 bagian terdekat
+            ruas_dekat.retain(|(x, y)| inti::geometri::jarak_ruas(p, *x, *y) <= tol);
+            ruas_dekat.truncate(200);
+            lingk_dekat.retain(|(c, r, ..)| (panjang(p, *c) - r).abs() <= tol);
+            lingk_dekat.truncate(50);
+            let di_busur = |q: Titik, (c, _, a, z): (Titik, f64, f64, f64)| sudut_dalam((q[1] - c[1]).atan2(q[0] - c[0]), a, z);
+            if t.potong {
+                for (i, &(a, b)) in ruas_dekat.iter().enumerate() {
+                    for &(c, e) in &ruas_dekat[i + 1..] {
+                        if let Some(q) = potong_ruas(a, b, c, e) {
+                            calon(q, JenisTangkap::Potong);
+                        }
+                    }
+                    for &l in &lingk_dekat {
+                        for q in potong_ruas_lingkaran(a, b, l.0, l.1) {
+                            if di_busur(q, l) {
+                                calon(q, JenisTangkap::Potong);
+                            }
+                        }
                     }
                 }
-                Bentuk::Titik(q) => calon(*q, JenisTangkap::Ujung),
+                for (i, &l) in lingk_dekat.iter().enumerate() {
+                    for &m in &lingk_dekat[i + 1..] {
+                        for q in potong_lingkaran(l.0, l.1, m.0, m.1) {
+                            if di_busur(q, l) && di_busur(q, m) {
+                                calon(q, JenisTangkap::Potong);
+                            }
+                        }
+                    }
+                }
             }
-            if t.pada_garis {
-                if let Some(q) = b.titik_terdekat(p) {
-                    let jarak = panjang(p, q);
-                    if jarak <= tol && garis.is_none_or(|(g, _)| jarak < g) {
-                        garis = Some((jarak, q));
+            // Tegak lurus dan singgung dari titik sebelumnya: berlaku bila kursor di atas objeknya
+            if let Some(r) = acuan {
+                let mut khas = |q: Titik, jarak: f64, j: JenisTangkap| {
+                    if khusus.is_none_or(|(b, ..)| jarak < b) {
+                        khusus = Some((jarak, q, j));
+                    }
+                };
+                if t.tegak_lurus {
+                    for &(a, b) in &ruas_dekat {
+                        if let Some((k, s)) = kaki_tegak_lurus(r, a, b) {
+                            if (0.0..=1.0).contains(&s) && panjang(k, r) > 1e-9 {
+                                khas(k, inti::geometri::jarak_ruas(p, a, b), JenisTangkap::TegakLurus);
+                            }
+                        }
+                    }
+                }
+                if t.singgung {
+                    for &l in &lingk_dekat {
+                        let q = titik_singgung(r, l.0, l.1).into_iter().filter(|q| di_busur(*q, l)).min_by(|a, b| panjang(p, *a).total_cmp(&panjang(p, *b)));
+                        if let Some(q) = q {
+                            khas(q, (panjang(p, l.0) - l.1).abs(), JenisTangkap::Singgung);
+                        }
                     }
                 }
             }
         }
-        if let Some((_, q, j)) = titik {
+        if let Some((_, q, j)) = titik.or(khusus) {
             return Some((q, j));
         }
-        // Sumbu dari titik acuan: datar atau tegak dalam toleransi
         if let Some(r) = acuan {
-            let tol_sumbu = TOL_PIKSEL / self.skala;
-            if (p[1] - r[1]).abs() < tol_sumbu && garis.is_none() {
-                return Some(([p[0], r[1]], JenisTangkap::Sumbu));
+            let (dx, dy) = (p[0] - r[0], p[1] - r[1]);
+            if t.ortho {
+                return Some((if dx.abs() >= dy.abs() { [p[0], r[1]] } else { [r[0], p[1]] }, JenisTangkap::Ortho));
             }
-            if (p[0] - r[0]).abs() < tol_sumbu && garis.is_none() {
-                return Some(([r[0], p[1]], JenisTangkap::Sumbu));
+            if t.polar && dx.hypot(dy) > 1e-12 {
+                let langkah = SUDUT_POLAR.to_radians();
+                let s = (dy.atan2(dx) / langkah).round() * langkah;
+                let (ux, uy) = (s.cos(), s.sin());
+                let jauh = dx * ux + dy * uy;
+                let q = [r[0] + jauh * ux, r[1] + jauh * uy];
+                if jauh > 0.0 && panjang(p, q) <= TOL_PIKSEL / self.skala && garis.is_none() {
+                    return Some((q, JenisTangkap::Polar(s.to_degrees().rem_euclid(360.0))));
+                }
             }
         }
-        garis.map(|(_, q)| (q, JenisTangkap::PadaGaris))
+        if let Some((_, q)) = garis {
+            return Some((q, JenisTangkap::PadaGaris));
+        }
+        if t.snap {
+            let g = self.jarak_grid();
+            return Some(([(p[0] / g).round() * g, (p[1] / g).round() * g], JenisTangkap::Grid));
+        }
+        None
     }
 
     fn grip_pilihan(&self, d: &Dimuat) -> Vec<Grip> {
@@ -433,10 +626,10 @@ impl Kanvas {
     /// Petunjuk langkah untuk bilah status.
     pub fn petunjuk(&self, d: Option<&Dimuat>) -> String {
         let n = self.titik.len();
-        let lap = " Ketik angka lalu Enter untuk ukuran tepat.";
+        let lap = " Ketik jarak, @x,y, atau @jarak<sudut lalu Enter.";
         let t = match self.alat {
             Alat::Pilih if self.grip.is_some() => "Klik titik tujuan grip. Esc = batal.".into(),
-            Alat::Pilih => "Klik objek (Shift = tambah/kurangi). Seret kiri→kanan = yang masuk penuh, kanan→kiri = yang tersentuh. Klik kotak biru (grip) untuk mengubah.".into(),
+            Alat::Pilih => "Ketik perintah (L, PL, REC, C, M, CO, …) lalu Enter/Spasi. Klik objek (Shift = tambah/kurangi), seret untuk memilih dengan kotak, klik kotak biru (grip) untuk mengubah.".into(),
             Alat::Geser => "Seret untuk menggeser tampilan.".into(),
             Alat::Zoom => "Seret naik/turun untuk zoom.".into(),
             Alat::Meteran => if n == 0 { "Meteran: klik titik pertama." } else { "Meteran: klik titik kedua." }.into(),
@@ -445,9 +638,9 @@ impl Kanvas {
             Alat::JariJari | Alat::Diameter => "Klik lingkaran atau busur.".into(),
             Alat::Sudut => ["Sudut: klik titik puncak.", "Sudut: klik ujung lengan pertama.", "Sudut: klik ujung lengan kedua."][n.min(2)].into(),
             Alat::PanjangBusur => "Klik busur, lingkaran, garis, atau polyline.".into(),
-            Alat::Garis => if n == 0 { "Garis: klik titik awal.".into() } else { format!("Garis: klik titik berikutnya (berantai). Enter/klik kanan = selesai.{lap}") },
+            Alat::Garis => if n == 0 { "Garis: klik titik awal, atau ketik x,y.".into() } else { format!("Garis: klik titik berikutnya. Enter = selesai, U = urungkan ruas, C = tutup.{lap}") },
             Alat::Polyline => if n == 0 { "Polyline: klik titik pertama.".into() } else { format!("Polyline: klik titik berikutnya. Klik titik pertama = tutup; Enter/klik kanan = selesai; Backspace = urungkan titik.{lap}") },
-            Alat::Persegi => if n == 0 { "Persegi: klik sudut pertama." } else { "Persegi: klik sudut seberang, atau ketik lebar;tinggi lalu Enter." }.into(),
+            Alat::Persegi => if n == 0 { "Persegi: klik sudut pertama." } else { "Persegi: klik sudut seberang, atau ketik @lebar,tinggi lalu Enter." }.into(),
             Alat::Lingkaran => if n == 0 { "Lingkaran: klik titik pusat." } else { "Lingkaran: klik titik pada keliling, atau ketik jari-jari lalu Enter." }.into(),
             Alat::Busur => ["Busur: klik titik awal.", "Busur: klik titik yang dilalui busur.", "Busur: klik titik akhir."][n.min(2)].into(),
             Alat::Teks => "Teks: klik titik sisip (kiri bawah teks).".into(),
@@ -465,7 +658,9 @@ impl Kanvas {
             }
         }
         if !self.ketikan.is_empty() {
-            t.push_str(&format!("  ⌨ {}", self.ketikan));
+            t = format!("Perintah: {}▏   {t}", self.ketikan);
+        } else if !self.pesan.is_empty() {
+            t = format!("{}   {t}", self.pesan);
         }
         if !self.tangkap.aktif && self.alat.berbasis_titik() {
             t.push_str(" (Tangkap titik mati — F3)");

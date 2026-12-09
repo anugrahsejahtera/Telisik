@@ -305,6 +305,71 @@ pub fn jarak_ruas(p: Titik, a: Titik, b: Titik) -> f64 {
     panjang(p, proyeksi_ruas(p, a, b))
 }
 
+/// Titik potong dua ruas garis (termasuk ujungnya), bila ada.
+pub fn potong_ruas(a: Titik, b: Titik, c: Titik, d: Titik) -> Option<Titik> {
+    let (r, s) = ([b[0] - a[0], b[1] - a[1]], [d[0] - c[0], d[1] - c[1]]);
+    let det = r[0] * s[1] - r[1] * s[0];
+    if det.abs() < 1e-18 {
+        return None; // sejajar
+    }
+    let (ex, ey) = (c[0] - a[0], c[1] - a[1]);
+    let t = (ex * s[1] - ey * s[0]) / det;
+    let u = (ex * r[1] - ey * r[0]) / det;
+    let e = 1e-9;
+    ((-e..=1.0 + e).contains(&t) && (-e..=1.0 + e).contains(&u)).then(|| [a[0] + t * r[0], a[1] + t * r[1]])
+}
+
+/// Titik potong ruas a–b dengan lingkaran (pusat c, jari-jari r).
+pub fn potong_ruas_lingkaran(a: Titik, b: Titik, c: Titik, r: f64) -> Vec<Titik> {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let (fx, fy) = (a[0] - c[0], a[1] - c[1]);
+    let (k2, k1, k0) = (dx * dx + dy * dy, 2.0 * (fx * dx + fy * dy), fx * fx + fy * fy - r * r);
+    let disk = k1 * k1 - 4.0 * k2 * k0;
+    if k2 < 1e-24 || disk < 0.0 {
+        return Vec::new();
+    }
+    let akar = disk.sqrt();
+    [(-k1 - akar) / (2.0 * k2), (-k1 + akar) / (2.0 * k2)]
+        .into_iter()
+        .filter(|t| (-1e-9..=1.0 + 1e-9).contains(t))
+        .map(|t| [a[0] + t * dx, a[1] + t * dy])
+        .collect()
+}
+
+/// Titik potong dua lingkaran.
+pub fn potong_lingkaran(c1: Titik, r1: f64, c2: Titik, r2: f64) -> Vec<Titik> {
+    let d = panjang(c1, c2);
+    if d < 1e-12 || d > r1 + r2 || d < (r1 - r2).abs() {
+        return Vec::new();
+    }
+    let a = (r1 * r1 - r2 * r2 + d * d) / (2.0 * d);
+    let h = (r1 * r1 - a * a).max(0.0).sqrt();
+    let (ux, uy) = ((c2[0] - c1[0]) / d, (c2[1] - c1[1]) / d);
+    let m = [c1[0] + a * ux, c1[1] + a * uy];
+    vec![[m[0] - h * uy, m[1] + h * ux], [m[0] + h * uy, m[1] - h * ux]]
+}
+
+/// Titik singgung pada lingkaran (pusat c, jari-jari r) dari titik luar p.
+pub fn titik_singgung(p: Titik, c: Titik, r: f64) -> Vec<Titik> {
+    let d = panjang(p, c);
+    if d <= r + 1e-12 {
+        return Vec::new();
+    }
+    let dasar = (p[1] - c[1]).atan2(p[0] - c[0]);
+    let beta = (r / d).acos();
+    vec![titik_busur(c, r, dasar + beta), titik_busur(c, r, dasar - beta)]
+}
+
+/// Kaki tegak lurus dari p ke garis lurus melalui a–b (tidak dibatasi ruas).
+pub fn kaki_tegak_lurus(p: Titik, a: Titik, b: Titik) -> Option<(Titik, f64)> {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let l2 = dx * dx + dy * dy;
+    (l2 > 1e-24).then(|| {
+        let t = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2;
+        ([a[0] + t * dx, a[1] + t * dy], t)
+    })
+}
+
 pub fn luas_poligon(t: &[Titik]) -> f64 {
     let n = t.len();
     (0..n).map(|i| t[i][0] * t[(i + 1) % n][1] - t[(i + 1) % n][0] * t[i][1]).sum::<f64>().abs() / 2.0
@@ -386,6 +451,22 @@ pub fn batas_utama(kotak: &[(Titik, Titik)], pilih: impl Fn(usize) -> bool) -> O
 
 #[cfg(test)]
 mod uji {
+    #[test]
+    fn potong_dan_singgung() {
+        let p = super::potong_ruas([0.0, 0.0], [10.0, 10.0], [0.0, 10.0], [10.0, 0.0]).unwrap();
+        assert!((p[0] - 5.0).abs() < 1e-9 && (p[1] - 5.0).abs() < 1e-9);
+        assert!(super::potong_ruas([0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]).is_none());
+        assert_eq!(super::potong_ruas_lingkaran([-10.0, 0.0], [10.0, 0.0], [0.0, 0.0], 5.0).len(), 2);
+        assert_eq!(super::potong_lingkaran([0.0, 0.0], 5.0, [8.0, 0.0], 5.0).len(), 2);
+        for t in super::titik_singgung([10.0, 0.0], [0.0, 0.0], 5.0) {
+            // jari-jari tegak lurus garis singgung
+            let dot = t[0] * (10.0 - t[0]) + t[1] * (0.0 - t[1]);
+            assert!(dot.abs() < 1e-9);
+        }
+        let (k, _) = super::kaki_tegak_lurus([3.0, 4.0], [0.0, 0.0], [10.0, 0.0]).unwrap();
+        assert_eq!(k, [3.0, 0.0]);
+    }
+
     use super::*;
 
     fn dekat(a: Titik, b: Titik) -> bool {
