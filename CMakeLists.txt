@@ -93,6 +93,11 @@ add_executable(telisik WIN32
     src/cetak.h
     src/cetak.cpp
 )
+if(WIN32)
+    # Ikon dan info versi Windows; versi diambil dari project(VERSION) di atas
+    configure_file(res/telisik.rc.in ${CMAKE_BINARY_DIR}/telisik.rc @ONLY)
+    target_sources(telisik PRIVATE ${CMAKE_BINARY_DIR}/telisik.rc)
+endif()
 target_link_libraries(telisik PRIVATE Qt6::Widgets Qt6::Concurrent Qt6::PrintSupport telisik_inti)
 target_compile_definitions(telisik PRIVATE TELISIK_VERSI="${PROJECT_VERSION}")
 

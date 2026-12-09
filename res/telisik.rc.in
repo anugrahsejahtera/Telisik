@@ -1,0 +1,31 @@
+// Ikon dan info versi Windows untuk telisik.exe.
+// Diisi CMake dari project(VERSION) — jangan ubah angka versi di sini.
+#include <winver.h>
+
+IDI_ICON1 ICON "@CMAKE_SOURCE_DIR@/res/telisik.ico"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION     @PROJECT_VERSION_MAJOR@,@PROJECT_VERSION_MINOR@,@PROJECT_VERSION_PATCH@,0
+PRODUCTVERSION  @PROJECT_VERSION_MAJOR@,@PROJECT_VERSION_MINOR@,@PROJECT_VERSION_PATCH@,0
+FILEOS          VOS_NT_WINDOWS32
+FILETYPE        VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "042104B0"
+        BEGIN
+            VALUE "CompanyName",      "Anugrah Sejahtera"
+            VALUE "FileDescription",  "TELISIK - penampil, pengukur, dan penyunting gambar DWG/DXF"
+            VALUE "FileVersion",      "@PROJECT_VERSION@"
+            VALUE "InternalName",     "telisik"
+            VALUE "LegalCopyright",   "Hak cipta (c) 2026 Anugrah Sejahtera"
+            VALUE "OriginalFilename", "telisik.exe"
+            VALUE "ProductName",      "TELISIK"
+            VALUE "ProductVersion",   "@PROJECT_VERSION@"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0421, 1200
+    END
+END

@@ -2,7 +2,7 @@
 # Membangun TELISIK dengan toolchain MSYS2 UCRT64
 export PATH=/ucrt64/bin:$PATH
 GIT="/c/Program Files/Git/cmd/git.exe"
-cd "/c/Users/A C E R/telisik" || exit 1
+cd "$(dirname "$0")" || exit 1
 LOG=build/bangun.log
 mkdir -p build
 {

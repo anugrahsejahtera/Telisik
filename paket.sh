@@ -1,0 +1,50 @@
+#!/bin/bash
+# Membangun TELISIK (Release -O2) lalu mengemasnya ke dist/TELISIK-<versi>/ dan ZIP.
+# Jalankan dari shell MSYS2 (UCRT64):  ./paket.sh
+set -euo pipefail
+export PATH=/ucrt64/bin:/usr/bin:$PATH
+cd "$(dirname "$0")"
+
+VERSI=$(sed -n 's/^project(telisik VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+[ -n "$VERSI" ] || { echo "Versi tidak ditemukan di CMakeLists.txt"; exit 1; }
+B=build/rilis
+D=dist/TELISIK-$VERSI
+echo "== TELISIK $VERSI"
+
+echo "== Patch libdxfrw"
+GIT=$(command -v git || echo "/c/Program Files/Git/cmd/git.exe")
+for p in patches/*.patch; do
+    if "$GIT" -C third_party/libdxfrw apply --check "../../$p" 2>/dev/null; then
+        "$GIT" -C third_party/libdxfrw apply "../../$p" && echo "diterapkan: $p"
+    fi
+done
+
+echo "== Bangun Release (-O2)"
+cmake -S . -B "$B" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_C_FLAGS_RELEASE="-O2 -DNDEBUG" -DCMAKE_CXX_FLAGS_RELEASE="-O2 -DNDEBUG"
+# telisik-kunci (alat penjual) dan alat uji pengembang sengaja tidak ikut paket
+cmake --build "$B" -j "$(nproc)" --target telisik telisik-mcp telisik-cek telisik-uji-sunting
+
+echo "== Kumpulkan berkas ke $D"
+rm -rf "$D" "$D.zip"
+mkdir -p "$D"
+cp "$B"/telisik.exe "$B"/telisik-mcp.exe "$B"/telisik-cek.exe "$B"/telisik-uji-sunting.exe "$D"/
+strip "$D"/*.exe
+windeployqt6 --release --no-system-d3d-compiler --no-opengl-sw --no-quick-import \
+             --no-translations --no-network --skip-plugin-types tls,networkinformation "$D"/telisik.exe
+
+# DLL di luar Qt (runtime MinGW, ICU, zlib, freetype, dst.): ikuti ldd sampai tidak ada yang baru
+while :; do
+    baru=$(ldd "$D"/*.exe $(find "$D" -name '*.dll') 2>/dev/null \
+           | awk '$3 ~ /^\/ucrt64\/bin\// {print $3}' | sort -u \
+           | while read -r f; do [ -e "$D/$(basename "$f")" ] || echo "$f"; done)
+    [ -z "$baru" ] && break
+    cp $baru "$D"/
+done
+for wajib in libgcc_s_seh-1.dll libstdc++-6.dll libwinpthread-1.dll Qt6Core.dll platforms/qwindows.dll; do
+    [ -e "$D/$wajib" ] || { echo "GAGAL: $wajib tidak ada di paket"; exit 1; }
+done
+
+echo "== ZIP"
+( cd dist && /c/Windows/System32/tar.exe -a -cf "TELISIK-$VERSI.zip" "TELISIK-$VERSI" )
+echo "SELESAI: $D ($(du -sh "$D" | cut -f1)), $D.zip ($(du -sh "$D.zip" | cut -f1))"

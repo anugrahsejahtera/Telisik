@@ -31,6 +31,10 @@ Lalu jalankan `bangun.sh` dari shell MSYS2. Skrip menerapkan `patches/*.patch` k
 lalu membangun Release ke `build/` (log di `build/bangun.log`).
 Jalankan aplikasi dengan `jalankan.bat`.
 
+Paket siap pakai: `./paket.sh` membangun Release (-O2), mengumpulkan semua DLL
+(windeployqt + runtime MinGW) ke `dist/TELISIK-<versi>/`, lalu membuat ZIP.
+Versi diambil dari `project(VERSION)` di `CMakeLists.txt`.
+
 ## Serial
 
 Serial berbasis Nomor Mesin, ditandatangani EdDSA (Monocypher). Kode hanya memuat kunci
