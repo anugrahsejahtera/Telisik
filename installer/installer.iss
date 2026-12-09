@@ -6,6 +6,10 @@
   #error Jalankan dengan /DVersi=<versi>, mis. lewat rilis.sh
 #endif
 #define Sumber "..\dist\TELISIK-" + Versi
+; Teks lisensi yang ditampilkan; versi Rust memberi /DLisensi=..\rust\LISENSI.txt
+#ifndef Lisensi
+  #define Lisensi "..\LISENSI.txt"
+#endif
 
 [Setup]
 ; AppId jangan diubah: dipakai Windows untuk mengenali TELISIK saat pembaruan dan pencopotan
@@ -20,7 +24,7 @@ VersionInfoDescription=Pemasang TELISIK
 DefaultDirName={autopf}\TELISIK
 DefaultGroupName=TELISIK
 DisableProgramGroupPage=yes
-LicenseFile=..\LISENSI.txt
+LicenseFile={#Lisensi}
 OutputDir=..\dist
 OutputBaseFilename=TELISIK-{#Versi}-setup
 SetupIconFile=..\res\telisik.ico

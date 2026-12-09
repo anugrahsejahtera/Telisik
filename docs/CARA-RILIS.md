@@ -8,23 +8,24 @@ Satu perintah, dari shell **MSYS2 UCRT64** di folder repo:
 
 ## Sebelum menjalankan
 
-1. Naikkan versi di `CMakeLists.txt`, baris `project(telisik VERSION x.y.z ...)`.
+1. Naikkan versi di `rust/Cargo.toml`, bagian `[workspace.package]` baris `version = "x.y.z"`,
+   dan samakan `inti = { version = "x.y.z", ... }` di `rust/*/Cargo.toml`.
    Ini satu-satunya sumber versi: info versi exe, nama paket, installer, dan tag ikut dari sini.
 2. Commit semua perubahan. `rilis.sh` menolak jalan bila ada perubahan belum di-commit
    atau tag versi itu sudah ada.
 
 ## Yang dikerjakan `rilis.sh`
 
-1. `paket.sh` — patch libdxfrw, bangun Release -O2, periksa dengan `nm` bahwa telisik.exe dkk.
-   bebas libdxfrw, kumpulkan DLL, lisensi, `telisik-dwg.exe`, dan sumber GPL-nya
-   (`sumber/telisik-dwg-sumber.zip`) ke `dist/TELISIK-<versi>/`, buat `dist/TELISIK-<versi>.zip`.
-2. Inno Setup (`installer/installer.iss`) — buat `dist/TELISIK-<versi>-setup.exe`.
-3. Push `main`, buat dan push tag `v<versi>`.
-4. Buat GitHub Release di repo privat `anugrahsejahtera/Telisik` berisi ZIP dan setup.exe.
+1. `rust/paket.sh` — bangun program Rust (release) dan `telisik-dwg.exe` (libdxfrw + patch),
+   kumpulkan lisensi dan sumber GPL ke `dist/TELISIK-<versi>/`, buat ZIP dan
+   `dist/TELISIK-<versi>-setup.exe` (Inno Setup, `installer/installer.iss`).
+2. Push `main`, buat dan push tag `v<versi>`.
+3. Buat GitHub Release di repo privat `anugrahsejahtera/Telisik` berisi ZIP dan setup.exe.
 
 ## Kebutuhan sekali pasang
 
-- MSYS2 UCRT64: `pacman -S mingw-w64-ucrt-x86_64-{gcc,cmake,ninja,qt6-base,qt6-svg,qt6-tools}`
+- Rust (rustup, toolchain `stable-x86_64-pc-windows-gnu`)
+- MSYS2 UCRT64: `pacman -S mingw-w64-ucrt-x86_64-{gcc,cmake,ninja,python}`
 - Inno Setup 6 di `C:\Program Files (x86)\Inno Setup 6\`
 - GitHub CLI (`gh`)
 - Login akun **anugrahsejahtera** tersimpan di Git Credential Manager. Ini sudah terjadi
@@ -45,6 +46,6 @@ Satu perintah, dari shell **MSYS2 UCRT64** di folder repo:
 
 ## Lisensi
 
-telisik.exe, telisik-mcp.exe, dan telisik-cek.exe bebas GPL. Hanya `telisik-dwg.exe` yang memuat
-libdxfrw (GPL v2); kode sumbernya wajib ikut setiap paket (sudah otomatis lewat `paket.sh`).
-Lihat `LISENSI.txt` dan `PIHAK-KETIGA.txt`.
+Sejak 0.5.0 (versi Rust), telisik.exe dan telisik-mcp.exe bebas GPL dan boleh dijual.
+telisik-dwg.exe (libdxfrw, GPL v2) ikut sebagai program terpisah beserta sumbernya di
+`sumber/telisik-dwg-sumber.zip`. Lihat `rust/LISENSI.txt` dan `PIHAK-KETIGA.txt` di paket.

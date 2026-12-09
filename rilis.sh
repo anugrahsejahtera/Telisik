@@ -1,7 +1,7 @@
 #!/bin/bash
 # Rilis TELISIK dalam satu perintah (shell MSYS2 UCRT64):  ./rilis.sh
-# paket.sh -> setup.exe (Inno Setup) -> tag v<versi> -> GitHub Release berisi ZIP + setup.exe.
-# Versi diambil dari project(VERSION) di CMakeLists.txt; naikkan di sana dan commit dulu.
+# rust/paket.sh (bangun, ZIP, setup.exe) -> tag v<versi> -> GitHub Release berisi ZIP + setup.exe.
+# Versi diambil dari [workspace.package] version di rust/Cargo.toml; naikkan di sana dan commit dulu.
 set -euo pipefail
 cd "$(dirname "$0")"
 # Git for Windows membaca setelan (nama, email) dari profil Windows, bukan HOME milik MSYS2
@@ -13,20 +13,18 @@ AKUN=anugrahsejahtera
 GIT="/c/Program Files/Git/cmd/git.exe"; [ -x "$GIT" ] || GIT=git
 GH=$(command -v gh || echo "/c/Program Files/GitHub CLI/gh.exe")
 ISCC="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
-VERSI=$(sed -n 's/^project(telisik VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+VERSI=$(sed -n '/^\[workspace.package\]/,/^\[/ s/^version = "\(.*\)"/\1/p' rust/Cargo.toml)
+[ -n "$VERSI" ] || { echo "Versi tidak ditemukan di rust/Cargo.toml"; exit 1; }
 TAG=v$VERSI
 
 echo "== Periksa sebelum rilis $TAG"
 [ -z "$("$GIT" status --porcelain --ignore-submodules=dirty)" ] || { echo "Ada perubahan belum di-commit. Commit dulu."; exit 1; }
 if "$GIT" rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
-    echo "Tag $TAG sudah ada. Naikkan versi di CMakeLists.txt dulu."; exit 1
+    echo "Tag $TAG sudah ada. Naikkan versi di rust/Cargo.toml dulu."; exit 1
 fi
 [ -x "$ISCC" ] || { echo "Inno Setup 6 tidak ditemukan: $ISCC"; exit 1; }
 
-./paket.sh
-
-echo "== Installer"
-MSYS2_ARG_CONV_EXCL='*' "$ISCC" /Q "/DVersi=$VERSI" installer\\installer.iss
+./rust/paket.sh
 ZIP=dist/TELISIK-$VERSI.zip
 SETUP=dist/TELISIK-$VERSI-setup.exe
 [ -f "$ZIP" ] && [ -f "$SETUP" ] || { echo "GAGAL: $ZIP atau $SETUP tidak ada"; exit 1; }
@@ -42,5 +40,5 @@ GH_TOKEN=$(printf 'protocol=https\nhost=github.com\nusername=%s\n\n' "$AKUN" | "
 [ -n "$GH_TOKEN" ] || { echo "Token $AKUN tidak ditemukan di Git Credential Manager."; exit 1; }
 export GH_TOKEN
 "$GH" release create "$TAG" "$ZIP" "$SETUP" --repo "$REPO" --title "TELISIK $VERSI" --generate-notes \
-    --notes "Paket untuk PEMAKAIAN SENDIRI: telisik.exe masih memuat libdxfrw (GPL v2). Lihat LISENSI.txt."
+    --notes "TELISIK versi Rust. telisik.exe bebas GPL; telisik-dwg.exe (GPL v2) ikut sebagai program terpisah beserta sumbernya. Lihat LISENSI.txt."
 echo "SELESAI: https://github.com/$REPO/releases/tag/$TAG"
