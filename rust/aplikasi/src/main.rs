@@ -66,11 +66,12 @@ struct Aplikasi {
     boleh_tutup: bool,
 }
 
-const ALAT: [(&str, &[Alat]); 4] = [
+const ALAT: [(&str, &[Alat]); 5] = [
     ("Navigasi", &[Alat::Pilih, Alat::Geser, Alat::Zoom]),
     ("Ukur", &[Alat::Meteran, Alat::Luas, Alat::Koordinat, Alat::JariJari, Alat::Diameter, Alat::Sudut, Alat::PanjangBusur]),
     ("Gambar", &[Alat::Garis, Alat::Polyline, Alat::Persegi, Alat::Lingkaran, Alat::Busur, Alat::Teks]),
     ("Ubah", &[Alat::Pindah, Alat::Salin, Alat::Putar, Alat::Skala, Alat::Cermin]),
+    ("Ubah lanjut", &[Alat::Offset, Alat::Trim, Alat::Extend, Alat::Fillet, Alat::Chamfer, Alat::Break, Alat::Array, Alat::Stretch, Alat::Join, Alat::Explode]),
 ];
 
 impl Aplikasi {
@@ -671,6 +672,7 @@ impl eframe::App for Aplikasi {
         });
         if let Some(d) = &mut self.dimuat {
             self.kanvas.dialog_teks(&ctx, d);
+            self.kanvas.dialog_array(&ctx, d);
         }
         self.jendela(&ctx);
     }

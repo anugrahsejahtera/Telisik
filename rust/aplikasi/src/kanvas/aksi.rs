@@ -43,7 +43,7 @@ impl Kanvas {
     }
 
     /// Menjalankan satu operasi suntingan lalu memperbarui kotak batas.
-    fn jalankan(&mut self, d: &mut Dimuat, f: impl FnOnce(&mut Riwayat, &mut inti::Gambar)) {
+    pub(super) fn jalankan(&mut self, d: &mut Dimuat, f: impl FnOnce(&mut Riwayat, &mut inti::Gambar)) {
         f(&mut d.riwayat, &mut d.gambar);
         segarkan_kotak(d);
     }
@@ -322,6 +322,7 @@ impl Kanvas {
                     None => self.titik.push(q),
                 }
             }
+            _ => self.klik_r3(d, mentah, q, shift),
         }
     }
 
@@ -332,6 +333,7 @@ impl Kanvas {
             return;
         }
         match self.alat {
+            Alat::Join | Alat::Explode | Alat::Array if !self.pilihan.is_empty() => self.jalankan_pilihan_r3(d),
             Alat::Polyline if self.titik.len() >= 2 => {
                 let simpul = std::mem::take(&mut self.titik);
                 self.tambah(d, EntitasBaru::Polyline { simpul, tutup: false });
@@ -365,6 +367,10 @@ impl Kanvas {
             }
             return;
         }
+        if let (Ok(v), true) = (teks.parse::<f64>(), matches!(self.alat, Alat::Offset | Alat::Fillet | Alat::Chamfer)) {
+            self.nilai_r3(v);
+            return;
+        }
         let (Ok(v), Some(p)) = (teks.parse::<f64>(), self.titik.last().copied()) else {
             self.pesan = format!("Masukan tidak dikenal: {teks}");
             return;
@@ -374,7 +380,7 @@ impl Kanvas {
         let l = arah[0].hypot(arah[1]);
         let sepanjang = [p[0] + arah[0] / l * v, p[1] + arah[1] / l * v];
         match self.alat {
-            Alat::Garis | Alat::Polyline | Alat::Pindah | Alat::Salin | Alat::Meteran | Alat::Luas => self.klik(d, sepanjang, sepanjang, false, false),
+            Alat::Garis | Alat::Polyline | Alat::Pindah | Alat::Salin | Alat::Meteran | Alat::Luas | Alat::Stretch => self.klik(d, sepanjang, sepanjang, false, false),
             Alat::Persegi => {
                 let q = [p[0] + v * arah[0].signum(), p[1] + v * arah[1].signum()];
                 self.klik(d, q, q, false, false);
@@ -481,8 +487,11 @@ impl Kanvas {
             }
         }
         let ctx = ui.ctx().clone();
-        if ctx.memory(|m| m.focused().is_none()) && self.teks_tunda.is_none() {
+        if ctx.memory(|m| m.focused().is_none()) && self.teks_tunda.is_none() && self.array_tunda.is_none() {
             self.pintasan(&ctx, d);
+        }
+        if std::mem::take(&mut self.segera) {
+            self.jalankan_pilihan_r3(d);
         }
         if self.alat.sunting() && !self.lisensi {
             let a = format!("Alat {}", self.alat.nama());
@@ -613,6 +622,10 @@ impl Kanvas {
             let selesai_ukur = (self.alat == Alat::Meteran && self.titik.len() >= 2) || (self.alat == Alat::Sudut && self.titik.len() >= 3);
             match self.alat {
                 Alat::Persegi => pratinjau.push(Shape::rect_stroke(Rect::from_two_pos(al, ql), 0.0, gb, egui::StrokeKind::Middle)),
+                Alat::Stretch if self.titik.len() == 1 => {
+                    pratinjau.extend(Shape::dashed_line(&[al, Pos2::new(ql.x, al.y), ql, Pos2::new(al.x, ql.y), al], gb, 5.0, 3.0));
+                }
+                Alat::Stretch if self.titik.len() == 2 => {}
                 Alat::Lingkaran => pratinjau.push(Shape::circle_stroke(al, al.distance(ql), gb)),
                 Alat::Busur if self.titik.len() == 2 => {
                     if let Some((c, r, a, z)) = busur_tiga_titik(self.titik[0], self.titik[1], q) {

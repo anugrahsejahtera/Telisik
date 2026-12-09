@@ -4,6 +4,7 @@ pub mod gambar;
 pub mod geometri;
 pub mod sunting;
 pub mod tambal;
+pub mod ubah_lanjut;
 pub mod lisensi;
 pub mod pdf;
 pub mod satuan;

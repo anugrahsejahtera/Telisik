@@ -9,6 +9,7 @@ use inti::gambar::Geo;
 use crate::Dimuat;
 
 mod aksi;
+mod ubah3;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Alat {
@@ -33,6 +34,16 @@ pub enum Alat {
     Putar,
     Skala,
     Cermin,
+    Offset,
+    Trim,
+    Extend,
+    Fillet,
+    Chamfer,
+    Break,
+    Array,
+    Stretch,
+    Join,
+    Explode,
 }
 
 impl Alat {
@@ -59,6 +70,16 @@ impl Alat {
             Alat::Putar => "Putar",
             Alat::Skala => "Skala",
             Alat::Cermin => "Cermin",
+            Alat::Offset => "Offset",
+            Alat::Trim => "Trim",
+            Alat::Extend => "Extend",
+            Alat::Fillet => "Fillet",
+            Alat::Chamfer => "Chamfer",
+            Alat::Break => "Break",
+            Alat::Array => "Array",
+            Alat::Stretch => "Stretch",
+            Alat::Join => "Join",
+            Alat::Explode => "Explode",
         }
     }
     /// Alias perintah ala AutoCAD (diketik lalu Enter/Spasi); nama Indonesia juga diterima.
@@ -85,9 +106,19 @@ impl Alat {
             Alat::Putar => &["RO", "ROTATE"],
             Alat::Skala => &["SC", "SCALE"],
             Alat::Cermin => &["MI", "MIRROR"],
+            Alat::Offset => &["O", "OFFSET"],
+            Alat::Trim => &["TR", "TRIM"],
+            Alat::Extend => &["EX", "EXTEND"],
+            Alat::Fillet => &["F", "FILLET"],
+            Alat::Chamfer => &["CHA", "CHAMFER"],
+            Alat::Break => &["BR", "BREAK"],
+            Alat::Array => &["AR", "ARRAY"],
+            Alat::Stretch => &["S", "STRETCH"],
+            Alat::Join => &["J", "JOIN"],
+            Alat::Explode => &["X", "EXPLODE"],
         }
     }
-    pub const SEMUA: [Alat; 21] = [
+    pub const SEMUA: [Alat; 31] = [
         Alat::Pilih,
         Alat::Geser,
         Alat::Zoom,
@@ -109,6 +140,16 @@ impl Alat {
         Alat::Putar,
         Alat::Skala,
         Alat::Cermin,
+        Alat::Offset,
+        Alat::Trim,
+        Alat::Extend,
+        Alat::Fillet,
+        Alat::Chamfer,
+        Alat::Break,
+        Alat::Array,
+        Alat::Stretch,
+        Alat::Join,
+        Alat::Explode,
     ];
     /// Alat dari teks perintah (alias AutoCAD atau nama Indonesia tanpa spasi/tanda).
     pub fn dari_perintah(t: &str) -> Option<Alat> {
@@ -121,8 +162,12 @@ impl Alat {
     pub fn ubah(self) -> bool {
         matches!(self, Alat::Pindah | Alat::Salin | Alat::Putar | Alat::Skala | Alat::Cermin)
     }
+    /// Perintah ubah lanjutan (R3).
+    pub fn ubah_lanjut(self) -> bool {
+        matches!(self, Alat::Offset | Alat::Trim | Alat::Extend | Alat::Fillet | Alat::Chamfer | Alat::Break | Alat::Array | Alat::Stretch | Alat::Join | Alat::Explode)
+    }
     pub fn sunting(self) -> bool {
-        self.gambar() || self.ubah()
+        self.gambar() || self.ubah() || self.ubah_lanjut()
     }
     /// Alat yang bekerja dengan titik (memakai tangkap titik).
     fn berbasis_titik(self) -> bool {
@@ -226,6 +271,17 @@ pub struct TeksTunda {
     pub tinggi: String,
 }
 
+/// Isian dialog Array.
+pub struct ArrayTunda {
+    pub polar: bool,
+    pub baris: String,
+    pub kolom: String,
+    pub jarak_baris: String,
+    pub jarak_kolom: String,
+    pub jumlah: String,
+    pub sudut: String,
+}
+
 pub struct Kanvas {
     pub pusat: Titik,
     pub skala: f64,
@@ -261,6 +317,17 @@ pub struct Kanvas {
     perintah_terakhir: Option<Alat>,
     /// Pesan baris perintah (mis. perintah tidak dikenal).
     pub pesan: String,
+    /// Nilai perintah R3 (diketik lalu Enter).
+    jarak_offset: f64,
+    jari_fillet: f64,
+    jarak_chamfer: f64,
+    /// Pilihan pertama R3: entitas dan titik kliknya (offset, fillet, chamfer, break).
+    pilih_awal: Option<(usize, Titik)>,
+    pub array_tunda: Option<ArrayTunda>,
+    /// Array polar menunggu titik pusat: (jumlah, sudut isi derajat).
+    array_polar: Option<(usize, f64)>,
+    /// Join/Explode/Array dijalankan langsung bila objek sudah dipilih sebelum perintah.
+    segera: bool,
 }
 
 impl Default for Kanvas {
@@ -292,6 +359,13 @@ impl Default for Kanvas {
             pdf_kertas: inti::pdf::Kertas::A3,
             perintah_terakhir: None,
             pesan: String::new(),
+            jarak_offset: 0.0,
+            jari_fillet: 0.0,
+            jarak_chamfer: 0.0,
+            pilih_awal: None,
+            array_tunda: None,
+            array_polar: None,
+            segera: false,
         }
     }
 }
@@ -306,6 +380,9 @@ impl Kanvas {
         self.titik.clear();
         self.ketikan.clear();
         self.grip = None;
+        self.pilih_awal = None;
+        self.array_polar = None;
+        self.segera = matches!(alat, Alat::Join | Alat::Explode | Alat::Array) && !self.pilihan.is_empty();
         if alat != Alat::Pilih {
             self.perintah_terakhir = Some(alat);
         }
@@ -650,6 +727,7 @@ impl Kanvas {
             Alat::Putar => if n == 0 { "Putar: klik titik pusat putaran." } else { "Putar: klik arah sudut baru (dari sumbu X), atau ketik derajat lalu Enter." }.into(),
             Alat::Skala => ["Skala: klik titik dasar.", "Skala: ketik faktor lalu Enter, atau klik titik acuan.", "Skala: klik titik baru — faktor = jarak baru ÷ jarak acuan."][n.min(2)].into(),
             Alat::Cermin => if n == 0 { "Cermin: klik titik pertama garis cermin." } else { "Cermin: klik titik kedua. Hasilnya salinan cermin; tahan Ctrl untuk menghapus aslinya." }.into(),
+            _ => self.petunjuk_r3(),
         };
         let mut t: String = t;
         if self.alat.sunting() && self.alat != Alat::Teks {

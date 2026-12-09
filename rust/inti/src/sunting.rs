@@ -221,7 +221,77 @@ impl Riwayat {
 
     /// Salinan entitas yang diubah dengan `m`. Mengembalikan indeks entitas baru.
     pub fn salin(&mut self, g: &mut Gambar, nama: &str, entitas: &[usize], m: &Ubah) -> Vec<usize> {
+        self.salin_banyak(g, nama, entitas, std::slice::from_ref(m))
+    }
+
+    /// Beberapa salinan sekaligus (array), satu langkah urungkan.
+    pub fn salin_banyak(&mut self, g: &mut Gambar, nama: &str, entitas: &[usize], ubah: &[Ubah]) -> Vec<usize> {
         self.mulai(g, nama, &[]);
+        let mut baru = Vec::new();
+        for m in ubah {
+            baru.extend(salin_satu(g, entitas, m));
+        }
+        baru
+    }
+
+    /// Perubahan gabungan perintah R3 sebagai satu langkah urungkan. Mengembalikan indeks entitas baru.
+    pub fn terapkan(&mut self, g: &mut Gambar, nama: &str, p: Perubahan) -> Vec<usize> {
+        let mut indeks: Vec<usize> = p.hapus.clone();
+        indeks.extend(p.simpul.iter().map(|x| x.0));
+        indeks.extend(p.ubah.iter().map(|x| x.0));
+        indeks.extend(p.ganti.iter().map(|x| x.0));
+        self.mulai(g, nama, &indeks);
+        for (i, v) in p.simpul {
+            g.info[i].sunting.simpul = Some(v);
+            segarkan(g, i, &Ubah::SATUAN);
+        }
+        for (i, m) in p.ubah {
+            g.info[i].sunting.tambah_ubah(&m);
+            segarkan(g, i, &m);
+        }
+        let mut baru_daftar = p.baru;
+        for (i, daftar) in p.ganti {
+            // Garis/polyline dengan jumlah simpul sama: cukup geser simpulnya agar entitas asli tetap
+            let sama = match (&geo_kini(&g.info[i]), daftar.as_slice()) {
+                (Geo::Simpul { v, tutup }, [EntitasBaru::Polyline { simpul, tutup: t2 }]) if v.len() == simpul.len() && tutup == t2 => Some(simpul.clone()),
+                (Geo::Simpul { v, .. }, [EntitasBaru::Garis(a, b)]) if v.len() == 2 => Some(vec![*a, *b]),
+                _ => None,
+            };
+            match sama {
+                Some(t) => {
+                    g.info[i].sunting.simpul = Some(t);
+                    segarkan(g, i, &Ubah::SATUAN);
+                }
+                None => {
+                    g.info[i].sunting.hapus = true;
+                    let lap = g.info[i].lapisan;
+                    baru_daftar.extend(daftar.into_iter().map(|e| (e, lap)));
+                }
+            }
+        }
+        for &i in &p.hapus {
+            g.info[i].sunting.hapus = true;
+        }
+        baru_daftar.into_iter().map(|(e, lap)| tambah_satu(g, e, lap)).collect()
+    }
+}
+
+/// Perubahan gabungan untuk `Riwayat::terapkan`.
+#[derive(Default, Debug)]
+pub struct Perubahan {
+    /// Entitas diganti oleh daftar entitas baru (di lapisan yang sama).
+    pub ganti: Vec<(usize, Vec<EntitasBaru>)>,
+    /// Simpul baru LINE/LWPOLYLINE (jumlah simpul sama).
+    pub simpul: Vec<(usize, Vec<Titik>)>,
+    /// Pindah/putar/skala/cermin per entitas.
+    pub ubah: Vec<(usize, Ubah)>,
+    /// Entitas baru beserta lapisannya.
+    pub baru: Vec<(EntitasBaru, usize)>,
+    pub hapus: Vec<usize>,
+}
+
+fn salin_satu(g: &mut Gambar, entitas: &[usize], m: &Ubah) -> Vec<usize> {
+    {
         let mut baru = Vec::new();
         for &i in entitas {
             let mut info = g.info[i].clone();
@@ -248,10 +318,10 @@ impl Riwayat {
         }
         baru
     }
+}
 
-    /// Entitas baru di lapisan `lapisan`. Mengembalikan indeksnya.
-    pub fn tambah(&mut self, g: &mut Gambar, nama: &str, e: EntitasBaru, lapisan: usize) -> usize {
-        self.mulai(g, nama, &[]);
+fn tambah_satu(g: &mut Gambar, e: EntitasBaru, lapisan: usize) -> usize {
+    {
         let k = g.info.len();
         let warna = g.lapisan[lapisan].warna;
         g.objek.push(Objek { bentuk: e.bentuk(), lapisan, warna, entitas: k as u32 });
@@ -267,6 +337,14 @@ impl Riwayat {
             ruang_kertas: false,
         });
         k
+    }
+}
+
+impl Riwayat {
+    /// Entitas baru di lapisan `lapisan`. Mengembalikan indeksnya.
+    pub fn tambah(&mut self, g: &mut Gambar, nama: &str, e: EntitasBaru, lapisan: usize) -> usize {
+        self.mulai(g, nama, &[]);
+        tambah_satu(g, e, lapisan)
     }
 
     /// Geser satu simpul LINE/LWPOLYLINE ke titik baru.
