@@ -104,7 +104,11 @@ pub fn angka_dimensi(teks: &str) -> Option<f64> {
     if teks.contains(['\'', '"']) {
         return None;
     }
-    let mulai = teks.find(|c: char| c.is_ascii_digit())?;
+    let mut mulai = teks.find(|c: char| c.is_ascii_digit())?;
+    // ".5" dan ",5": pemisah di depan angka ikut dibaca
+    if mulai > 0 && matches!(teks.as_bytes()[mulai - 1], b'.' | b',') {
+        mulai -= 1;
+    }
     let isi: String = teks[mulai..].chars().take_while(|c| c.is_ascii_digit() || matches!(c, '.' | ',')).collect();
     let isi = isi.trim_end_matches(['.', ',']);
     let desimal = match (isi.rfind('.'), isi.rfind(',')) {
@@ -175,6 +179,8 @@ mod uji {
         assert_eq!(a("1.234,5"), Some(1234.5));
         assert_eq!(a("1.234.567"), Some(1234567.0));
         assert_eq!(a("3000 mm"), Some(3000.0));
+        assert_eq!(a(".5"), Some(0.5));
+        assert_eq!(a("L=,75"), Some(0.75));
         assert_eq!(a("12'-6\""), None);
         assert_eq!(a("tanpa"), None);
     }
