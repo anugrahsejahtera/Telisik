@@ -147,7 +147,8 @@ fn buka(arg: &Value) -> Result<Keadaan, String> {
             Some(s) => inti::satuan::kode(s).ok_or_else(|| format!("Satuan '{s}' tidak dikenal; pilih mm, cm, m, inci, atau kaki."))?,
             None => g.satuan,
         };
-        let skala = skala.unwrap_or(1.0);
+        // Sama dengan pilihan satuan di aplikasi: tanpa skala, skala tebakan tetap dipakai
+        let skala = skala.unwrap_or(g.skala());
         if !(skala.is_finite() && skala > 0.0) {
             return Err("Parameter 'skala' harus angka positif.".into());
         }
@@ -560,7 +561,7 @@ fn daftar_alat() -> Value {
         json!({"name": n, "description": k, "inputSchema": s})
     };
     json!([
-        alat("buka_gambar", "Membuka berkas gambar DWG (2000–2018) atau DXF di komputer pengguna dan menampilkan ringkasannya. Wajib dipanggil sebelum alat lain. Satuan berlabel inci/kaki/tanpa satuan dikoreksi otomatis dari angka dimensi bila memungkinkan; isi satuan/skala untuk mengaturnya sendiri.", json!({"jalur": p("string", "Jalur lengkap berkas, mis. E:\\\\Proyek\\\\denah.dwg"), "satuan": {"type": "string", "enum": ["mm", "cm", "m", "inci", "kaki"], "description": "Satuan sebenarnya gambar (opsional; menimpa satuan berkas dan tebakan otomatis)"}, "skala": p("number", "Pengali panjang gambar ke ukuran sebenarnya dalam satuan itu (opsional, bawaan 1)")}), &["jalur"]),
+        alat("buka_gambar", "Membuka berkas gambar DWG (2000–2018) atau DXF di komputer pengguna dan menampilkan ringkasannya. Wajib dipanggil sebelum alat lain. Satuan berlabel inci/kaki/tanpa satuan dikoreksi otomatis dari angka dimensi bila memungkinkan; isi satuan/skala untuk mengaturnya sendiri.", json!({"jalur": p("string", "Jalur lengkap berkas, mis. E:\\\\Proyek\\\\denah.dwg"), "satuan": {"type": "string", "enum": ["mm", "cm", "m", "inci", "kaki"], "description": "Satuan sebenarnya gambar (opsional; menimpa satuan berkas dan tebakan otomatis)"}, "skala": p("number", "Pengali panjang gambar ke ukuran sebenarnya dalam satuan itu (opsional; bawaan skala tebakan dari dimensi, atau 1)")}), &["jalur"]),
         alat("info_gambar", "Ringkasan gambar yang sedang terbuka: satuan, batas koordinat, jumlah entitas per jenis.", json!({}), &[]),
         alat("daftar_lapisan", "Daftar lapisan (layer) beserta status padam dan jumlah objek tampil.", json!({}), &[]),
         alat("daftar_blok", "Daftar blok bernama yang dipakai di ruang model beserta jumlah sisipannya (mis. pintu, jendela, kloset).", json!({"maks": p("integer", "Jumlah baris maksimum (bawaan 100)")}), &[]),
