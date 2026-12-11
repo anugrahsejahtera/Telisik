@@ -606,7 +606,7 @@ fn main() {
                     "protocolVersion": versi,
                     "capabilities": {"tools": {}},
                     "serverInfo": {"name": "telisik", "version": env!("CARGO_PKG_VERSION")},
-                    "instructions": "TELISIK membaca gambar DWG/DXF di komputer pengguna. Mulai dengan buka_gambar, lalu gunakan tangkap_gambar untuk melihat, cari_teks/cari_entitas untuk menemukan objek, ukur_jarak/ukur_luas/luas_tertutup untuk mengukur, dan cetak_pdf untuk membuat PDF siap cetak. Semua koordinat dalam satuan gambar; hasil ukur juga dikonversi ke meter bila satuan diketahui."
+                    "instructions": "TELISIK membaca gambar DWG/DXF di komputer pengguna. Mulai dengan buka_gambar, lalu gunakan tangkap_gambar untuk melihat, cari_teks/cari_entitas untuk menemukan objek, ukur_jarak/ukur_luas/luas_tertutup untuk mengukur, dan cetak_pdf untuk membuat PDF siap cetak. Semua koordinat dalam satuan gambar; hasil ukur juga dikonversi ke meter bila satuan diketahui. Cek baris Satuan di buka_gambar: DWG berlabel inci sering sebenarnya mm/cm/m. Untuk menyusun model di MCP RANCANG (satuan meter): ambil as, dinding dan bukaan dengan cari_entitas per lapisan, lalu baca panduan_data di RANCANG; panduan lengkap di docs/PANDUAN-TELISIK-RANCANG.md."
                 })));
             }
             _ if id.is_none() => {} // notifikasi tidak dibalas
