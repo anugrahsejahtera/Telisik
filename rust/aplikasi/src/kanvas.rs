@@ -780,8 +780,8 @@ impl Kanvas {
         }
     }
 
-    fn teks_meteran(a: Titik, b: Titik, s: i32) -> String {
-        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    fn teks_meteran(a: Titik, b: Titik, s: i32, k: f64) -> String {
+        let (dx, dy) = ((b[0] - a[0]) * k, (b[1] - a[1]) * k);
         let sudut = dy.atan2(dx).to_degrees().rem_euclid(360.0);
         format!(
             "{}\nΔX {} · ΔY {}\nsudut {}°",

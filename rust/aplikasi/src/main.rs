@@ -206,7 +206,7 @@ impl Aplikasi {
                     let panjang: f64 = d.gambar.objek[i.objek.clone()].iter().map(|o| o.bentuk.panjang()).sum();
                     if panjang > 0.0 {
                         ui.label("Panjang");
-                        ui.label(inti::satuan::panjang(panjang, d.gambar.satuan));
+                        ui.label(inti::satuan::panjang(panjang * d.gambar.skala(), d.gambar.satuan));
                         ui.end_row();
                     }
                     for o in &d.gambar.objek[i.objek.clone()] {
@@ -456,12 +456,26 @@ impl eframe::App for Aplikasi {
                     ui.label("Buka berkas DWG atau DXF (Ctrl+O), atau seret berkasnya ke jendela ini.");
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if let Some(d) = &self.dimuat {
-                        let s = d.gambar.satuan;
+                    if let Some(d) = &mut self.dimuat {
                         let xy = self.kanvas.kursor_dunia.map(|k| format!("X {}   Y {}", inti::satuan::angka(k[0], 3), inti::satuan::angka(k[1], 3))).unwrap_or_default();
                         ui.add_sized([210.0, 18.0], egui::Label::new(egui::RichText::new(xy).monospace()));
                         ui.separator();
-                        ui.label(inti::satuan::nama(s));
+                        // DWG lama sering berlabel inci padahal mm/cm/m: satuan bisa diganti di sini
+                        let mut s = d.gambar.satuan;
+                        egui::ComboBox::from_id_salt("satuan")
+                            .width(70.0)
+                            .selected_text(inti::satuan::nama(s))
+                            .show_ui(ui, |ui| {
+                                for kode in [4, 5, 6, 1, 2, 0] {
+                                    ui.selectable_value(&mut s, kode, inti::satuan::nama(kode));
+                                }
+                            })
+                            .response
+                            .on_hover_text(format!("Satuan ukur: {}. Ganti bila satuan berkas keliru.", d.gambar.keterangan_satuan()));
+                        if s != d.gambar.satuan {
+                            let k = d.gambar.skala();
+                            d.gambar.atur_satuan(s, k);
+                        }
                         ui.separator();
                         // Tombol mode seperti bilah status AutoCAD
                         let t = &mut self.kanvas.tangkap;

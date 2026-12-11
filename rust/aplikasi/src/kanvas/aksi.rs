@@ -164,7 +164,8 @@ impl Kanvas {
     }
 
     fn klik(&mut self, d: &mut Dimuat, mentah: Titik, q: Titik, shift: bool, ctrl: bool) {
-        let s = d.gambar.satuan;
+        // k: koreksi skala gambar (DWG berlabel salah), dikalikan ke setiap hasil ukur
+        let (s, k) = (d.gambar.satuan, d.gambar.skala());
         match self.alat {
             Alat::Pilih => {
                 if let Some(g) = self.grip.take() {
@@ -205,7 +206,7 @@ impl Kanvas {
                 }
                 self.titik.push(q);
                 if self.titik.len() == 2 {
-                    let t = Self::teks_meteran(self.titik[0], self.titik[1], s);
+                    let t = Self::teks_meteran(self.titik[0], self.titik[1], s, k);
                     self.catat_hasil("Meteran", t);
                 }
             }
@@ -218,7 +219,7 @@ impl Kanvas {
                         .min_by(|a, b| a.0.total_cmp(&b.0));
                     if let Some((l, i)) = calon {
                         let o = &d.gambar.objek[i];
-                        let t = format!("{}\nkeliling {}", satuan::luas(l, s), satuan::panjang(o.bentuk.panjang(), s));
+                        let t = format!("{}\nkeliling {}", satuan::luas(l * k * k, s), satuan::panjang(o.bentuk.panjang() * k, s));
                         self.pilihan = vec![o.entitas as usize];
                         self.catat_hasil("Luas", t);
                         return;
@@ -240,9 +241,9 @@ impl Kanvas {
                     _ => objek.iter().find_map(|o| if let Bentuk::Busur { r, .. } = o.bentuk { Some(r) } else { None }),
                 };
                 let t = match (self.alat, r) {
-                    (Alat::JariJari, Some(r)) => format!("R {}", satuan::panjang(r, s)),
-                    (Alat::Diameter, Some(r)) => format!("Ø {}", satuan::panjang(2.0 * r, s)),
-                    (Alat::PanjangBusur, _) => format!("panjang {}", satuan::panjang(objek.iter().map(|o| o.bentuk.panjang()).sum(), s)),
+                    (Alat::JariJari, Some(r)) => format!("R {}", satuan::panjang(r * k, s)),
+                    (Alat::Diameter, Some(r)) => format!("Ø {}", satuan::panjang(2.0 * r * k, s)),
+                    (Alat::PanjangBusur, _) => format!("panjang {}", satuan::panjang(objek.iter().map(|o| o.bentuk.panjang()).sum::<f64>() * k, s)),
                     _ => "Bukan lingkaran atau busur.".into(),
                 };
                 let nama = self.alat.nama();
@@ -340,8 +341,8 @@ impl Kanvas {
                 self.tambah(d, EntitasBaru::Polyline { simpul, tutup: false });
             }
             Alat::Luas if self.titik.len() >= 3 => {
-                let s = d.gambar.satuan;
-                let t = format!("{}\nkeliling {}", satuan::luas(luas_poligon(&self.titik), s), satuan::panjang(keliling_poligon(&self.titik), s));
+                let (s, k) = (d.gambar.satuan, d.gambar.skala());
+                let t = format!("{}\nkeliling {}", satuan::luas(luas_poligon(&self.titik) * k * k, s), satuan::panjang(keliling_poligon(&self.titik) * k, s));
                 self.catat_hasil("Luas", t);
                 self.titik.clear();
             }
