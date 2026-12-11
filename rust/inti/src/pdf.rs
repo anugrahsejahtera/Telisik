@@ -86,6 +86,21 @@ pub struct Opsi {
     pub batas: Option<(Titik, Titik)>,
     pub warna: ModeWarna,
     pub etiket: Option<Etiket>,
+    /// Skala tetap 1:n (mis. 50, 100, 200); None = dipaskan ke kertas.
+    /// Diabaikan bila satuan gambar tidak diketahui.
+    pub skala: Option<u32>,
+}
+
+/// Poin kertas per satuan gambar pada skala tetap 1:n; None bila satuan tidak diketahui.
+fn pt_tetap(g: &Gambar, n: u32) -> Option<f64> {
+    let f = crate::satuan::faktor_meter(g.satuan);
+    (f > 0.0 && n > 0).then(|| g.skala() * f * 1000.0 / n as f64 * 72.0 / 25.4)
+}
+
+/// Penyebut skala bila gambar dipaskan ke kertas (mis. 183,4 untuk ±1:183);
+/// dipakai untuk memberi tahu bila skala tetap tidak muat. None bila satuan tidak diketahui.
+pub fn skala_pas(g: &Gambar, tampil: impl Fn(usize) -> bool, opsi: &Opsi) -> Option<f64> {
+    Some(pt_tetap(g, 1)? / tata(g, &tampil, opsi).3)
 }
 
 /// Tanggal hari ini (UTC) dalam bentuk "11-12-2026".
@@ -132,23 +147,35 @@ pub fn buat(g: &Gambar, tampil: impl Fn(usize) -> bool, kertas: Kertas, batas: O
 /// Tinggi pita etiket (poin) yang disisihkan di bawah gambar.
 const TINGGI_ETIKET: f32 = 48.0;
 
-/// Ekspor PDF dengan pilihan warna dan etiket.
-pub fn buat_dengan(g: &Gambar, tampil: impl Fn(usize) -> bool, opsi: &Opsi) -> Vec<u8> {
-    let (kertas, batas) = (opsi.kertas, opsi.batas);
+/// Tata letak: (batas gambar, ukuran kertas, tepi bawah, poin per satuan bila dipaskan).
+fn tata(g: &Gambar, tampil: &impl Fn(usize) -> bool, opsi: &Opsi) -> ((Titik, Titik), (f32, f32), f32, f64) {
     let kotak: Vec<(Titik, Titik)> = g.objek.iter().map(|o| o.bentuk.kotak()).collect();
     // Batas objek yang tampil, tanpa pencilan
-    let (mut a, mut z) = crate::geometri::batas_utama(&kotak, &tampil).unwrap_or(([0.0, 0.0], [1.0, 1.0]));
-    if let Some(b) = batas {
+    let (mut a, mut z) = crate::geometri::batas_utama(&kotak, tampil).unwrap_or(([0.0, 0.0], [1.0, 1.0]));
+    if let Some(b) = opsi.batas {
         (a, z) = b;
     }
     let (lebar, tinggi) = ((z[0] - a[0]).max(1e-9), (z[1] - a[1]).max(1e-9));
-    let (panjang, pendek) = kertas.ukuran();
+    let (panjang, pendek) = opsi.kertas.ukuran();
     // Orientasi mengikuti bentuk gambar
     let (w, h) = if lebar >= tinggi { (panjang, pendek) } else { (pendek, panjang) };
     let tepi = 28.35; // 10 mm
     // Etiket menempati pita di bawah agar tidak menimpa gambar
     let bawah = tepi + if opsi.etiket.is_some() { TINGGI_ETIKET + 6.0 } else { 0.0 };
     let k = ((w - 2.0 * tepi) as f64 / lebar).min((h - tepi - bawah) as f64 / tinggi);
+    ((a, z), (w, h), bawah, k)
+}
+
+/// Ekspor PDF dengan pilihan warna, etiket dan skala.
+pub fn buat_dengan(g: &Gambar, tampil: impl Fn(usize) -> bool, opsi: &Opsi) -> Vec<u8> {
+    let kertas = opsi.kertas;
+    let kotak: Vec<(Titik, Titik)> = g.objek.iter().map(|o| o.bentuk.kotak()).collect();
+    let ((a, z), (w, h), bawah, k_pas) = tata(g, &tampil, opsi);
+    let (lebar, tinggi) = ((z[0] - a[0]).max(1e-9), (z[1] - a[1]).max(1e-9));
+    let tepi = 28.35;
+    let tetap = opsi.skala.and_then(|n| Some((n, pt_tetap(g, n)?)));
+    // Skala tetap: gambar tetap di tengah kertas; yang lebih besar dari kertas terpotong
+    let k = tetap.map_or(k_pas, |(_, k)| k);
     let ox = tepi as f64 + ((w - 2.0 * tepi) as f64 - lebar * k) / 2.0;
     let oy = bawah as f64 + ((h - tepi - bawah) as f64 - tinggi * k) / 2.0;
     let kp = |p: Titik| (((p[0] - a[0]) * k + ox) as f32, ((p[1] - a[1]) * k + oy) as f32);
@@ -158,6 +185,7 @@ pub fn buat_dengan(g: &Gambar, tampil: impl Fn(usize) -> bool, opsi: &Opsi) -> V
     // Potong di batas cetak
     let (x0, y0) = kp(a);
     let (x1, y1) = kp(z);
+    let (x0, y0, x1, y1) = (x0.max(tepi), y0.max(bawah), x1.min(w - tepi), y1.min(h - tepi));
     c.save_state();
     c.rect(x0, y0, x1 - x0, y1 - y0);
     c.clip_nonzero();
@@ -236,7 +264,11 @@ pub fn buat_dengan(g: &Gambar, tampil: impl Fn(usize) -> bool, opsi: &Opsi) -> V
 
     c.restore_state();
     if let Some(e) = &opsi.etiket {
-        etiket(&mut c, e, w, kertas, teks_skala(k, g.satuan));
+        let skala = match tetap {
+            Some((n, _)) => format!("1:{n}"),
+            None => teks_skala(k / g.skala(), g.satuan),
+        };
+        etiket(&mut c, e, w, kertas, skala);
     }
 
     let (katalog, pohon, halaman, huruf, isi) = (Ref::new(1), Ref::new(2), Ref::new(3), Ref::new(4), Ref::new(5));
@@ -310,6 +342,23 @@ mod uji {
         // 1 m di kertas A4 dengan k = 72/25,4 pt per satuan mm → 1:1
         assert!(teks_skala(72.0 / 25.4, 4).starts_with("± 1:1 "));
         assert!(teks_skala(1.0, 0).starts_with("Tidak berskala"));
+    }
+
+    #[test]
+    fn skala_tetap() {
+        let mut g = Gambar { satuan: 6, ..Default::default() };
+        g.objek.push(crate::Objek { bentuk: Bentuk::Garis([0.0, 0.0], [10.0, 0.0]), lapisan: 0, warna: [0, 0, 0], entitas: 0, pola: 0 });
+        let mut opsi = Opsi { kertas: Kertas::A3, skala: Some(100), etiket: Some(Etiket::default()), ..Default::default() };
+        // A3 mendatar: 400 mm bersih, 10 m muat sampai ±1:25
+        assert!((skala_pas(&g, |_| true, &opsi).unwrap() - 25.0).abs() < 0.1);
+        let teks = String::from_utf8_lossy(&buat_dengan(&g, |_| true, &opsi)).to_string();
+        assert!(teks.contains("Skala: 1:100"));
+        // 10 m pada 1:100 = 100 mm = 283,46 pt, dimulai di tengah kertas A3 (1190,55 pt)
+        assert!(teks.contains("453.54 ") || teks.contains("453.5"), "{teks}");
+        g.satuan = 0;
+        assert!(skala_pas(&g, |_| true, &opsi).is_none());
+        opsi.skala = Some(50);
+        assert!(String::from_utf8_lossy(&buat_dengan(&g, |_| true, &opsi)).contains("Tidak berskala"));
     }
 
     #[test]

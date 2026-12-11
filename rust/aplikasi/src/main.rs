@@ -163,10 +163,18 @@ impl Aplikasi {
         let k = &self.kanvas;
         let batas = tampilan.then(|| k.batas_tampilan());
         let judul = d.jalur.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-        let opsi = pdf::Opsi { kertas: k.pdf_kertas, batas, warna: k.pdf_warna, etiket: k.pdf_etiket.then(|| pdf::Etiket { judul, tanggal: String::new() }) };
-        let isi = pdf::buat_dengan(&d.gambar, |i| k.objek_tampil(d, i), &opsi);
+        let opsi = pdf::Opsi { kertas: k.pdf_kertas, batas, warna: k.pdf_warna, etiket: k.pdf_etiket.then(|| pdf::Etiket { judul, tanggal: String::new() }), skala: k.pdf_skala };
+        let tampil = |i| k.objek_tampil(d, i);
+        let pas = pdf::skala_pas(&d.gambar, tampil, &opsi);
+        let isi = pdf::buat_dengan(&d.gambar, tampil, &opsi);
         if let Err(e) = std::fs::write(&tujuan, isi) {
             self.pesan = Some(("Tidak dapat mengekspor PDF".into(), format!("{}: {e}", tujuan.display())));
+        } else if let Some(n) = opsi.skala {
+            match pas {
+                None => self.pesan = Some(("PDF tersimpan tanpa skala".into(), "Satuan gambar tidak diketahui, jadi gambar dipaskan ke kertas. Pilih satuan di bilah status lalu ekspor lagi.".into())),
+                Some(p) if (n as f64) < p * 0.999 => self.pesan = Some(("PDF tersimpan, tepi terpotong".into(), format!("Pada 1:{n} gambar lebih besar dari kertas {} (muat utuh di ±1:{}). Pakai kertas lebih besar, skala lebih kecil, atau PDF tampilan.", opsi.kertas.nama(), inti::satuan::angka(p.ceil(), 0)))),
+                _ => {}
+            }
         }
     }
 
@@ -206,7 +214,7 @@ impl Aplikasi {
                     let panjang: f64 = d.gambar.objek[i.objek.clone()].iter().map(|o| o.bentuk.panjang()).sum();
                     if panjang > 0.0 {
                         ui.label("Panjang");
-                        ui.label(inti::satuan::panjang(panjang, d.gambar.satuan));
+                        ui.label(inti::satuan::panjang(panjang * d.gambar.skala(), d.gambar.satuan));
                         ui.end_row();
                     }
                     for o in &d.gambar.objek[i.objek.clone()] {
@@ -456,12 +464,26 @@ impl eframe::App for Aplikasi {
                     ui.label("Buka berkas DWG atau DXF (Ctrl+O), atau seret berkasnya ke jendela ini.");
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if let Some(d) = &self.dimuat {
-                        let s = d.gambar.satuan;
+                    if let Some(d) = &mut self.dimuat {
                         let xy = self.kanvas.kursor_dunia.map(|k| format!("X {}   Y {}", inti::satuan::angka(k[0], 3), inti::satuan::angka(k[1], 3))).unwrap_or_default();
                         ui.add_sized([210.0, 18.0], egui::Label::new(egui::RichText::new(xy).monospace()));
                         ui.separator();
-                        ui.label(inti::satuan::nama(s));
+                        // DWG lama sering berlabel inci padahal mm/cm/m: satuan bisa diganti di sini
+                        let mut s = d.gambar.satuan;
+                        egui::ComboBox::from_id_salt("satuan")
+                            .width(70.0)
+                            .selected_text(inti::satuan::nama(s))
+                            .show_ui(ui, |ui| {
+                                for kode in [4, 5, 6, 1, 2, 0] {
+                                    ui.selectable_value(&mut s, kode, inti::satuan::nama(kode));
+                                }
+                            })
+                            .response
+                            .on_hover_text(format!("Satuan ukur: {}. Ganti bila satuan berkas keliru.", d.gambar.keterangan_satuan()));
+                        if s != d.gambar.satuan {
+                            let k = d.gambar.skala();
+                            d.gambar.atur_satuan(s, k);
+                        }
                         ui.separator();
                         // Tombol mode seperti bilah status AutoCAD
                         let t = &mut self.kanvas.tangkap;

@@ -26,7 +26,7 @@ fn faktor(g: &Gambar) -> f64 {
 }
 
 fn jarak(g: &Gambar, v: f64) -> String {
-    let f = faktor(g);
+    let (f, v) = (faktor(g), v * g.skala());
     let mut s = format!("{v:.3} {}", inti::satuan::nama(g.satuan));
     if f > 0.0 && f != 1.0 {
         s += &format!(" ({:.3} m)", v * f);
@@ -35,7 +35,7 @@ fn jarak(g: &Gambar, v: f64) -> String {
 }
 
 fn luas(g: &Gambar, v: f64) -> String {
-    let f = faktor(g);
+    let (f, v) = (faktor(g), v * g.skala() * g.skala());
     let mut s = format!("{v:.3} {}²", inti::satuan::nama(g.satuan));
     if f > 0.0 && f != 1.0 {
         s += &format!(" ({:.3} m²)", v * f * f);
@@ -67,6 +67,24 @@ fn titik(arg: &Value) -> Vec<Titik> {
         .unwrap_or_default()
 }
 
+/// Titik sudut garis/polyline atau pusat dan jari-jari busur, dalam koordinat gambar.
+fn teks_titik(b: &Bentuk) -> String {
+    const MAKS: usize = 200;
+    let daftar = |t: &[Titik]| {
+        let isi: Vec<String> = t.iter().take(MAKS).map(|p| format!("[{:.3},{:.3}]", p[0], p[1])).collect();
+        let lebih = if t.len() > MAKS { format!(" …(+{} titik)", t.len() - MAKS) } else { String::new() };
+        format!("[{}]{lebih}", isi.join(","))
+    };
+    match b {
+        Bentuk::Garis(p, q) => format!(" | titik {}", daftar(&[*p, *q])),
+        Bentuk::Lintasan { titik, tutup } => format!(" | titik {}{}", daftar(titik), if *tutup { " tertutup" } else { "" }),
+        Bentuk::Busur { pusat, r, awal, akhir } => {
+            format!(" | pusat [{:.3},{:.3}] r {:.3} sudut {:.2}..{:.2}°", pusat[0], pusat[1], r, awal.to_degrees(), akhir.to_degrees())
+        }
+        _ => String::new(),
+    }
+}
+
 fn singgung(a: &(Titik, Titik), b: &(Titik, Titik)) -> bool {
     a.0[0] <= b.1[0] && b.0[0] <= a.1[0] && a.0[1] <= b.1[1] && b.0[1] <= a.1[1]
 }
@@ -92,10 +110,17 @@ impl Keadaan {
         let mut jenis: Vec<_> = jenis.into_iter().map(|(k, v)| format!("{}={v}", if k.is_empty() { "LAIN" } else { k })).collect();
         jenis.sort();
         format!(
-            "Berkas: {}\nJenis: {} | Satuan: {}\nEntitas terbaca: {} (belum ditampilkan: {})\nObjek ruang model setelah blok diuraikan: {}\nLapisan: {} | Blok terpakai: {} | Objek ruang kertas: {}\nBatas utama (tanpa pencilan): {}\nBatas seluruh geometri: {}\nJenis entitas: {}",
+            "Berkas: {}\nJenis: {} | Satuan: {}{}\nEntitas terbaca: {} (belum ditampilkan: {})\nObjek ruang model setelah blok diuraikan: {}\nLapisan: {} | Blok terpakai: {} | Objek ruang kertas: {}\nBatas utama (tanpa pencilan): {}\nBatas seluruh geometri: {}\nJenis entitas: {}",
             self.jalur,
             g.jenis,
-            inti::satuan::nama(g.satuan),
+            g.keterangan_satuan(),
+            if g.koreksi.is_some() {
+                "\nHasil ukur memakai satuan dan skala di atas; koordinat tetap dalam satuan gambar. Bila keliru, buka ulang dengan parameter satuan/skala."
+            } else if matches!(g.satuan, 0..=3) {
+                "\nSatuan berkas tidak metrik dan tidak bisa ditebak dari dimensi. Bila gambar sebenarnya mm/cm/m, buka ulang dengan parameter satuan."
+            } else {
+                ""
+            },
             g.entitas,
             g.jumlah_dilewati(),
             g.objek.len(),
@@ -114,7 +139,21 @@ fn buka(arg: &Value) -> Result<Keadaan, String> {
     if jalur.is_empty() {
         return Err("Parameter 'jalur' wajib diisi.".into());
     }
-    let g = inti::baca(jalur.as_ref())?;
+    let mut g = inti::baca(jalur.as_ref())?;
+    let satuan = arg.get("satuan").and_then(Value::as_str).filter(|s| !s.trim().is_empty());
+    let skala = arg.get("skala").and_then(Value::as_f64);
+    if satuan.is_some() || skala.is_some() {
+        let kode = match satuan {
+            Some(s) => inti::satuan::kode(s).ok_or_else(|| format!("Satuan '{s}' tidak dikenal; pilih mm, cm, m, inci, atau kaki."))?,
+            None => g.satuan,
+        };
+        // Sama dengan pilihan satuan di aplikasi: tanpa skala, skala tebakan tetap dipakai
+        let skala = skala.unwrap_or(g.skala());
+        if !(skala.is_finite() && skala > 0.0) {
+            return Err("Parameter 'skala' harus angka positif.".into());
+        }
+        g.atur_satuan(kode, skala);
+    }
     let kotak: Vec<_> = g.objek.iter().map(|o| o.bentuk.kotak()).collect();
     let semua = kotak
         .iter()
@@ -217,10 +256,14 @@ fn alat(k: &mut Option<Keadaan>, nama: &str, arg: &Value) -> Value {
                 .filter(|&i| ar.is_none_or(|a| singgung(&a, &k.kotak[i])))
                 .collect();
             let n = maks(100).min(cocok.len());
+            let dengan_titik = arg.get("titik").and_then(Value::as_bool).unwrap_or(true);
             let mut s = format!("Cocok: {} objek{}\n", cocok.len(), if cocok.len() > n { format!(" (ditampilkan {n})") } else { String::new() });
             for &i in &cocok[..n] {
                 let b = &g.objek[i].bentuk;
                 s += &format!("{} | {} | kotak {}", k.jenis(i), k.nama_lapisan(i), teks_kotak(&k.kotak[i]));
+                if dengan_titik {
+                    s += &teks_titik(b);
+                }
                 let l = b.luas();
                 if let Some(l) = l {
                     s += &format!(" | luas {}", luas(g, l));
@@ -232,6 +275,31 @@ fn alat(k: &mut Option<Keadaan>, nama: &str, arg: &Value) -> Value {
                     s += &format!(" | teks \"{}\"", isi.chars().take(80).collect::<String>());
                 }
                 s.push('\n');
+            }
+            // Total per lapisan dari semua yang cocok, bukan hanya yang ditampilkan
+            // Jumlah = entitas (blok terhitung satu), panjang/luas dari semua bentuk terurai
+            let mut per: Vec<(&str, std::collections::HashSet<u32>, f64, f64)> = Vec::new();
+            for &i in &cocok {
+                let b = &g.objek[i].bentuk;
+                let nama = k.nama_lapisan(i);
+                let j = match per.iter().position(|p| p.0 == nama) {
+                    Some(j) => j,
+                    None => {
+                        per.push((nama, Default::default(), 0.0, 0.0));
+                        per.len() - 1
+                    }
+                };
+                per[j].1.insert(g.objek[i].entitas);
+                if !matches!(b, Bentuk::Teks { .. } | Bentuk::Titik(_)) {
+                    per[j].2 += b.panjang();
+                }
+                per[j].3 += b.luas().unwrap_or(0.0);
+            }
+            if !per.is_empty() {
+                s += "Total per lapisan (lapisan | jumlah entitas | panjang/keliling | luas bentuk tertutup):\n";
+                for (nama, n, p, l) in per {
+                    s += &format!("{nama} | {} | {} | {}\n", n.len(), jarak(g, p), luas(g, l));
+                }
             }
             hasil(s, false)
         }
@@ -284,6 +352,14 @@ fn cetak_pdf(k: &Keadaan, arg: &Value) -> Value {
         "abu" | "abu_abu" => ModeWarna::Abu,
         x => return hasil(format!("Warna '{x}' tidak dikenal; pilih asli, hitam_putih, atau abu."), true),
     };
+    let skala = match arg.get("skala") {
+        None | Some(Value::Null) => None,
+        Some(v) => match v.as_u64().filter(|n| (1..=100_000).contains(n)) {
+            Some(n) if inti::satuan::faktor_meter(k.g.satuan) > 0.0 => Some(n as u32),
+            Some(_) => return hasil("Satuan gambar tidak diketahui, jadi skala tetap tidak bisa dipakai. Buka ulang dengan parameter satuan.", true),
+            None => return hasil("skala harus bilangan bulat positif, mis. 50, 100 atau 200 untuk 1:50, 1:100, 1:200.", true),
+        },
+    };
     let sumber = std::path::Path::new(&k.jalur);
     let batang = sumber.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "gambar".into());
     let tujuan = match teks("jalur_keluar") {
@@ -310,12 +386,19 @@ fn cetak_pdf(k: &Keadaan, arg: &Value) -> Value {
         let l = &k.g.lapisan[k.g.objek[i].lapisan];
         if hanya.is_empty() { l.tampil } else { hanya.contains(&l.nama.to_uppercase()) }
     };
-    let opsi = Opsi { kertas, batas: area(arg), warna, etiket };
-    let isi = inti::pdf::buat_dengan(&k.g, tampil, &opsi);
+    let opsi = Opsi { kertas, batas: area(arg), warna, etiket, skala };
+    let pas = inti::pdf::skala_pas(&k.g, &tampil, &opsi).unwrap_or(0.0);
+    let isi = inti::pdf::buat_dengan(&k.g, &tampil, &opsi);
     if let Err(e) = std::fs::write(&tujuan, &isi) {
         return hasil(format!("Tidak dapat menulis {}: {e}", tujuan.display()), true);
     }
-    hasil(format!("PDF tersimpan: {} ({} KB, kertas {}, {}{}).", tujuan.display(), isi.len().div_ceil(1024), kertas.nama(), warna.nama().to_lowercase(), if opsi.etiket.is_some() { ", dengan etiket" } else { "" }), false)
+    let mut t = format!("PDF tersimpan: {} ({} KB, kertas {}, {}{}).", tujuan.display(), isi.len().div_ceil(1024), kertas.nama(), warna.nama().to_lowercase(), if opsi.etiket.is_some() { ", dengan etiket" } else { "" });
+    match skala {
+        Some(n) if (n as f64) < pas * 0.999 => t += &format!("\nPeringatan: pada 1:{n} gambar lebih besar dari kertas (muat utuh di ±1:{}); bagian tepinya terpotong. Pakai kertas lebih besar, skala lebih kecil, atau area.", inti::satuan::angka(pas.ceil(), 0)),
+        Some(n) => t += &format!("\nSkala 1:{n}."),
+        None => {}
+    }
+    hasil(t, false)
 }
 
 /// Render PNG (tiny-skia) seluruh gambar atau satu area.
@@ -478,17 +561,17 @@ fn daftar_alat() -> Value {
         json!({"name": n, "description": k, "inputSchema": s})
     };
     json!([
-        alat("buka_gambar", "Membuka berkas gambar DWG (2000–2018) atau DXF di komputer pengguna dan menampilkan ringkasannya. Wajib dipanggil sebelum alat lain.", json!({"jalur": p("string", "Jalur lengkap berkas, mis. E:\\\\Proyek\\\\denah.dwg")}), &["jalur"]),
+        alat("buka_gambar", "Membuka berkas gambar DWG (2000–2018) atau DXF di komputer pengguna dan menampilkan ringkasannya. Wajib dipanggil sebelum alat lain. Satuan berlabel inci/kaki/tanpa satuan dikoreksi otomatis dari angka dimensi bila memungkinkan; isi satuan/skala untuk mengaturnya sendiri.", json!({"jalur": p("string", "Jalur lengkap berkas, mis. E:\\\\Proyek\\\\denah.dwg"), "satuan": {"type": "string", "enum": ["mm", "cm", "m", "inci", "kaki"], "description": "Satuan sebenarnya gambar (opsional; menimpa satuan berkas dan tebakan otomatis)"}, "skala": p("number", "Pengali panjang gambar ke ukuran sebenarnya dalam satuan itu (opsional; bawaan skala tebakan dari dimensi, atau 1)")}), &["jalur"]),
         alat("info_gambar", "Ringkasan gambar yang sedang terbuka: satuan, batas koordinat, jumlah entitas per jenis.", json!({}), &[]),
         alat("daftar_lapisan", "Daftar lapisan (layer) beserta status padam dan jumlah objek tampil.", json!({}), &[]),
         alat("daftar_blok", "Daftar blok bernama yang dipakai di ruang model beserta jumlah sisipannya (mis. pintu, jendela, kloset).", json!({"maks": p("integer", "Jumlah baris maksimum (bawaan 100)")}), &[]),
         alat("cari_teks", "Mencari teks di gambar (tanpa membedakan huruf besar/kecil) dan mengembalikan isi, lapisan, serta koordinatnya. Kata kosong = semua teks.", json!({"kata": p("string", "Kata yang dicari"), "maks": p("integer", "Jumlah hasil maksimum (bawaan 50)")}), &[]),
-        alat("cari_entitas", "Menyaring objek ruang model menurut lapisan, jenis entitas (LINE, LWPOLYLINE, CIRCLE, TEXT, ...), dan/atau area. Menampilkan kotak batas, luas/keliling/panjang bila ada.", json!({"lapisan": p("string", "Nama lapisan"), "jenis": p("string", "Jenis entitas"), "area": area, "maks": p("integer", "Jumlah hasil maksimum (bawaan 100)")}), &[]),
+        alat("cari_entitas", "Menyaring objek ruang model menurut lapisan, jenis entitas (LINE, LWPOLYLINE, CIRCLE, TEXT, ...), dan/atau area. Menampilkan kotak batas, titik sudut garis/polyline (atau pusat dan jari-jari busur), luas/keliling/panjang, lalu total jumlah, panjang, dan luas per lapisan dari semua yang cocok.", json!({"lapisan": p("string", "Nama lapisan"), "jenis": p("string", "Jenis entitas"), "area": area, "maks": p("integer", "Jumlah hasil maksimum (bawaan 100)"), "titik": p("boolean", "Sertakan titik sudut (bawaan true; false untuk hasil lebih ringkas)")}), &[]),
         alat("ukur_jarak", "Mengukur jarak berantai antar titik koordinat gambar; menampilkan juga nilai dalam meter bila satuan gambar diketahui.", json!({"titik": titik}), &["titik"]),
         alat("ukur_luas", "Mengukur luas dan keliling poligon dari titik-titik sudut koordinat gambar.", json!({"titik": titik}), &["titik"]),
         alat("luas_tertutup", "Menghitung luas dan keliling semua bentuk tertutup (polyline tertutup, lingkaran, elips) pada satu lapisan, dengan total. Berguna untuk volume RAB.", json!({"lapisan": p("string", "Nama lapisan"), "area": area, "maks": p("integer", "Jumlah baris maksimum (bawaan 200)")}), &["lapisan"]),
         alat("tangkap_gambar", "Merender seluruh gambar atau satu area menjadi PNG agar bisa dilihat, beserta rumus konversi piksel ke koordinat gambar.", json!({"area": area, "lebar": p("integer", "Lebar piksel (bawaan 1600)"), "tinggi": p("integer", "Tinggi piksel (bawaan 1100)"), "latar_gelap": p("boolean", "Latar hitam seperti AutoCAD"), "lapisan": {"type": "array", "items": {"type": "string"}, "description": "Hanya tampilkan lapisan ini (opsional)"}}), &[]),
-        alat("cetak_pdf", "Mengekspor gambar (seluruhnya atau satu area) ke PDF vektor yang dipaskan ke satu halaman kertas, siap dicetak dari pembaca PDF. Bisa hitam-putih/abu-abu dan diberi etiket standar (judul, skala, kertas, tanggal) tanpa kop. Tidak menimpa berkas yang ada kecuali timpa: true.", json!({"jalur_keluar": p("string", "Jalur PDF hasil; bawaan: di samping berkas gambar dengan nama sama"), "kertas": {"type": "string", "enum": ["A4", "A3", "A2"], "description": "Ukuran kertas (bawaan A3)"}, "area": area, "warna": {"type": "string", "enum": ["asli", "hitam_putih", "abu"], "description": "Mode warna (bawaan asli; putih tetap dicetak hitam)"}, "etiket": p("boolean", "Beri kotak etiket di kanan bawah (bawaan true)"), "judul": p("string", "Judul etiket; bawaan nama berkas"), "tanggal": p("string", "Tanggal etiket; bawaan hari ini"), "lapisan": {"type": "array", "items": {"type": "string"}, "description": "Hanya cetak lapisan ini (opsional)"}, "timpa": p("boolean", "Timpa PDF yang sudah ada")}), &[]),
+        alat("cetak_pdf", "Mengekspor gambar (seluruhnya atau satu area) ke PDF vektor satu halaman, dipaskan ke kertas atau pada skala tetap (1:50, 1:100, 1:200), siap dicetak dari pembaca PDF. Bisa hitam-putih/abu-abu dan diberi etiket standar (judul, skala, kertas, tanggal) tanpa kop. Tidak menimpa berkas yang ada kecuali timpa: true.", json!({"jalur_keluar": p("string", "Jalur PDF hasil; bawaan: di samping berkas gambar dengan nama sama"), "kertas": {"type": "string", "enum": ["A4", "A3", "A2"], "description": "Ukuran kertas (bawaan A3)"}, "area": area, "warna": {"type": "string", "enum": ["asli", "hitam_putih", "abu"], "description": "Mode warna (bawaan asli; putih tetap dicetak hitam)"}, "etiket": p("boolean", "Beri kotak etiket di kanan bawah (bawaan true)"), "judul": p("string", "Judul etiket; bawaan nama berkas"), "tanggal": p("string", "Tanggal etiket; bawaan hari ini"), "lapisan": {"type": "array", "items": {"type": "string"}, "description": "Hanya cetak lapisan ini (opsional)"}, "skala": p("integer", "Skala tetap 1:n, mis. 50, 100 atau 200; bawaan dipaskan ke kertas. Bila tidak muat, tepi terpotong dan hasil memberi peringatan."), "timpa": p("boolean", "Timpa PDF yang sudah ada")}), &[]),
     ])
 }
 
@@ -524,7 +607,7 @@ fn main() {
                     "protocolVersion": versi,
                     "capabilities": {"tools": {}},
                     "serverInfo": {"name": "telisik", "version": env!("CARGO_PKG_VERSION")},
-                    "instructions": "TELISIK membaca gambar DWG/DXF di komputer pengguna. Mulai dengan buka_gambar, lalu gunakan tangkap_gambar untuk melihat, cari_teks/cari_entitas untuk menemukan objek, ukur_jarak/ukur_luas/luas_tertutup untuk mengukur, dan cetak_pdf untuk membuat PDF siap cetak. Semua koordinat dalam satuan gambar; hasil ukur juga dikonversi ke meter bila satuan diketahui."
+                    "instructions": "TELISIK membaca gambar DWG/DXF di komputer pengguna. Mulai dengan buka_gambar, lalu gunakan tangkap_gambar untuk melihat, cari_teks/cari_entitas untuk menemukan objek, ukur_jarak/ukur_luas/luas_tertutup untuk mengukur, dan cetak_pdf untuk membuat PDF siap cetak. Semua koordinat dalam satuan gambar; hasil ukur juga dikonversi ke meter bila satuan diketahui. Cek baris Satuan di buka_gambar: DWG berlabel inci sering sebenarnya mm/cm/m. Untuk menyusun model di MCP RANCANG (satuan meter): ambil as, dinding dan bukaan dengan cari_entitas per lapisan, lalu baca panduan_data di RANCANG; panduan lengkap di docs/PANDUAN-TELISIK-RANCANG.md."
                 })));
             }
             _ if id.is_none() => {} // notifikasi tidak dibalas
@@ -538,5 +621,40 @@ fn main() {
             }
             _ => kirim(json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": format!("Metode tidak dikenal: {metode}")}})),
         }
+    }
+}
+
+#[cfg(test)]
+mod uji {
+    use super::*;
+
+    #[test]
+    fn cari_entitas_titik_dan_total_lapisan() {
+        let dxf = "0\nSECTION\n2\nENTITIES\n0\nLINE\n8\nAS\n10\n0\n20\n0\n11\n3\n21\n4\n0\nLWPOLYLINE\n8\nDINDING\n90\n4\n70\n1\n10\n0\n20\n0\n10\n2\n20\n0\n10\n2\n20\n1\n10\n0\n20\n1\n0\nENDSEC\n0\nEOF\n";
+        let jalur = std::env::temp_dir().join(format!("telisik-uji-mcp-{}.dxf", std::process::id()));
+        std::fs::write(&jalur, dxf).unwrap();
+        let mut k = Some(buka(&json!({"jalur": jalur.to_string_lossy(), "satuan": "m", "skala": 2.0})).unwrap());
+        let _ = std::fs::remove_file(&jalur);
+        let h = alat(&mut k, "cari_entitas", &json!({}));
+        let t = h["content"][0]["text"].as_str().unwrap();
+        assert!(t.contains("titik [[0.000,0.000],[3.000,4.000]]"), "{t}");
+        assert!(t.contains("[0.000,1.000]] tertutup"), "{t}");
+        // Skala 2: garis 5 → 10 m, persegi 2×1 → luas 8 m², keliling 12 m
+        assert!(t.contains("AS | 1 | 10.000 m | 0.000 m²"), "{t}");
+        assert!(t.contains("DINDING | 1 | 12.000 m | 8.000 m²"), "{t}");
+        let h = alat(&mut k, "cari_entitas", &json!({"titik": false}));
+        assert!(!h["content"][0]["text"].as_str().unwrap().contains("titik ["));
+        assert!(buka(&json!({"jalur": "x.dxf", "satuan": "yard"})).is_err());
+
+        // Cetak skala tetap: gambar 6×8 m muat di A4 pada 1:100, tidak pada 1:20
+        let pdf = std::env::temp_dir().join(format!("telisik-uji-mcp-{}.pdf", std::process::id()));
+        let jp = pdf.to_string_lossy();
+        let h = alat(&mut k, "cetak_pdf", &json!({"jalur_keluar": jp, "kertas": "A4", "skala": 100}));
+        assert!(h["content"][0]["text"].as_str().unwrap().contains("Skala 1:100."), "{h}");
+        let h = alat(&mut k, "cetak_pdf", &json!({"jalur_keluar": jp, "kertas": "A4", "skala": 20, "timpa": true}));
+        assert!(h["content"][0]["text"].as_str().unwrap().contains("Peringatan: pada 1:20"), "{h}");
+        let h = alat(&mut k, "cetak_pdf", &json!({"jalur_keluar": jp, "skala": 0, "timpa": true}));
+        assert_eq!(h["isError"], true);
+        let _ = std::fs::remove_file(&pdf);
     }
 }

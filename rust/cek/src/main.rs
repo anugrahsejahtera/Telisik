@@ -52,6 +52,7 @@ fn main() -> ExitCode {
                 g.jumlah_dilewati(),
                 g.ruang_kertas
             );
+            println!("satuan: {}", g.keterangan_satuan());
             if let Some((a, z)) = g.batas() {
                 println!("batas tampil: x {:.2}..{:.2}  y {:.2}..{:.2}", a[0], z[0], a[1], z[1]);
             }

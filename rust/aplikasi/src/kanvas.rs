@@ -378,6 +378,8 @@ pub struct Kanvas {
     pub ukuran: Vec2,
     pub pdf_kertas: inti::pdf::Kertas,
     pub pdf_warna: inti::pdf::ModeWarna,
+    /// Skala cetak tetap 1:n; None = dipaskan ke kertas.
+    pub pdf_skala: Option<u32>,
     /// Beri etiket standar (judul, skala, kertas, tanggal) di kanan bawah PDF.
     pub pdf_etiket: bool,
     /// Diulang dengan Enter/Spasi kosong (seperti AutoCAD).
@@ -438,6 +440,7 @@ impl Default for Kanvas {
             ukuran: Vec2::new(800.0, 600.0),
             pdf_kertas: inti::pdf::Kertas::A3,
             pdf_warna: inti::pdf::ModeWarna::Asli,
+            pdf_skala: None,
             pdf_etiket: true,
             perintah_terakhir: None,
             pesan: String::new(),
@@ -780,8 +783,8 @@ impl Kanvas {
         }
     }
 
-    fn teks_meteran(a: Titik, b: Titik, s: i32) -> String {
-        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    fn teks_meteran(a: Titik, b: Titik, s: i32, k: f64) -> String {
+        let (dx, dy) = ((b[0] - a[0]) * k, (b[1] - a[1]) * k);
         let sudut = dy.atan2(dx).to_degrees().rem_euclid(360.0);
         format!(
             "{}\nΔX {} · ΔY {}\nsudut {}°",

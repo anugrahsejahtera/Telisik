@@ -106,8 +106,13 @@ pub struct Gambar {
     pub info: Vec<InfoEntitas>,
     /// Isi DXF sumber (hasil konversi bila DWG), untuk ditambal saat disimpan.
     pub sumber: Vec<u8>,
-    /// $INSUNITS (0 = tanpa satuan, 4 = mm, 5 = cm, 6 = m).
+    /// Satuan yang dipakai untuk ukur (0 = tanpa satuan, 4 = mm, 5 = cm, 6 = m); sama dengan
+    /// $INSUNITS kecuali dikoreksi.
     pub satuan: i32,
+    /// $INSUNITS asli di berkas.
+    pub satuan_berkas: i32,
+    /// Koreksi satuan/skala (ditebak dari dimensi atau diatur pengguna); None = apa adanya.
+    pub koreksi: Option<crate::satuan::Koreksi>,
     /// Jumlah sisipan (INSERT tingkat atas di ruang model) per nama blok.
     pub sisipan: HashMap<String, usize>,
     /// Definisi blok bernama (bukan anonim), kunci huruf besar.
@@ -162,6 +167,26 @@ impl Gambar {
             .collect();
         v.sort_by_key(|n| n.to_uppercase());
         v
+    }
+
+    /// Pengali panjang gambar ke ukuran sebenarnya dalam `satuan`.
+    pub fn skala(&self) -> f64 {
+        self.koreksi.map_or(1.0, |k| k.skala)
+    }
+
+    /// Mengatur satuan dan skala secara manual (pilihan pengguna saat membuka).
+    pub fn atur_satuan(&mut self, satuan: i32, skala: f64) {
+        self.satuan = satuan;
+        self.koreksi = (satuan != self.satuan_berkas || skala != 1.0).then_some(crate::satuan::Koreksi { skala, satuan, cocok: 0, total: 0 });
+    }
+
+    /// Satuan dipakai beserta asal koreksinya, mis. "m (berkas: inci; ditebak dari 3 dari 4 dimensi, skala 1,603)".
+    pub fn keterangan_satuan(&self) -> String {
+        let nama = crate::satuan::nama;
+        let Some(k) = self.koreksi else { return nama(self.satuan).to_string() };
+        let asal = if k.total == 0 { "diatur pengguna".to_string() } else { format!("ditebak dari {} dari {} dimensi", k.cocok, k.total) };
+        let skala = if k.skala != 1.0 { format!(", skala {}", crate::satuan::angka(k.skala, 4)) } else { String::new() };
+        format!("{} (berkas: {}; {asal}{skala})", nama(self.satuan), nama(self.satuan_berkas))
     }
 
     pub fn jumlah_dilewati(&self) -> usize {
@@ -308,6 +333,7 @@ fn baca_dxf(jalur: &Path) -> Result<Gambar, String> {
     let mut p = Penyusun { g: Gambar::default(), indeks_lapisan: HashMap::new(), blok: HashMap::new(), kini: 0 };
     p.g.sumber = std::fs::read(jalur).map_err(|e| format!("DXF tidak dapat dibaca: {e}"))?;
     p.g.satuan = d.header.default_drawing_units as i32;
+    p.g.satuan_berkas = p.g.satuan;
     let h = &d.header;
     let skala_dim = if h.dimensioning_scale_factor > 0.0 { h.dimensioning_scale_factor } else { 1.0 };
     p.g.gaya_dim = crate::anotasi::GayaDimensi {
@@ -352,6 +378,7 @@ fn baca_dxf(jalur: &Path) -> Result<Gambar, String> {
         p.g.blok.insert(b.name.to_uppercase(), BlokDef { nama: b.name.clone(), objek, dari: None });
     }
     p.g.dilewati = dilewati;
+    let mut dimensi = Vec::new();
     for (urutan, e) in d.entities().enumerate() {
         let mulai = p.g.objek.len();
         p.kini = p.g.info.len() as u32;
@@ -364,6 +391,9 @@ fn baca_dxf(jalur: &Path) -> Result<Gambar, String> {
                 *p.g.sisipan.entry(i.name.clone()).or_default() += 1;
             }
             p.entitas(e, &Ubah::SATUAN, None, 0);
+            if let EntityType::RotatedDimension(dm) = &e.specific {
+                dimensi.extend(p.angka_dimensi(dm));
+            }
         }
         let objek = mulai..p.g.objek.len();
         // Grip simpul/jari hanya untuk entitas yang tampil sebagai satu bentuk
@@ -382,6 +412,10 @@ fn baca_dxf(jalur: &Path) -> Result<Gambar, String> {
         });
     }
     p.hatch_berkas();
+    p.g.koreksi = crate::satuan::tebak(p.g.satuan_berkas, &dimensi);
+    if let Some(k) = p.g.koreksi {
+        p.g.satuan = k.satuan;
+    }
     Ok(p.g)
 }
 
@@ -539,6 +573,29 @@ impl<'a> Penyusun<'a> {
                 *self.g.dilewati.entry(nama).or_default() += 1;
             }
         }
+    }
+
+    /// (panjang terukur di gambar, angka yang tertulis) dimensi linear/sejajar, untuk menebak skala.
+    fn angka_dimensi(&self, dm: &dxf::entities::RotatedDimension) -> Option<(f64, f64)> {
+        let (a, b) = (xy(&dm.definition_point_2), xy(&dm.definition_point_3));
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let ukur = if dm.dimension_base.dimension_type == dxf::enums::DimensionType::Aligned {
+            dx.hypot(dy)
+        } else {
+            let (s, c) = dm.rotation_angle.to_radians().sin_cos();
+            (dx * c + dy * s).abs()
+        };
+        // Teks yang tampil ada di blok *Dn; tanpa blok, pakai teks pengganti
+        let blok = self.blok.get(&dm.dimension_base.block_name.to_uppercase());
+        let teks = blok.and_then(|b| {
+            b.entities.iter().find_map(|e| match &e.specific {
+                EntityType::Text(t) => Some(t.value.clone()),
+                EntityType::MText(t) => Some(bersihkan_mtext(&format!("{}{}", t.extended_text.concat(), t.text))),
+                _ => None,
+            })
+        });
+        let teks = teks.unwrap_or_else(|| dm.dimension_base.text.clone());
+        Some((ukur, crate::satuan::angka_dimensi(&teks)?))
     }
 
     /// Dimensi digambar dari blok anonim (*Dn) yang sudah berisi garis, panah, dan teksnya.
