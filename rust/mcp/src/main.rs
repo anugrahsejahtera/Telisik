@@ -351,6 +351,14 @@ fn cetak_pdf(k: &Keadaan, arg: &Value) -> Value {
         "abu" | "abu_abu" => ModeWarna::Abu,
         x => return hasil(format!("Warna '{x}' tidak dikenal; pilih asli, hitam_putih, atau abu."), true),
     };
+    let skala = match arg.get("skala") {
+        None | Some(Value::Null) => None,
+        Some(v) => match v.as_u64().filter(|n| (1..=100_000).contains(n)) {
+            Some(n) if inti::satuan::faktor_meter(k.g.satuan) > 0.0 => Some(n as u32),
+            Some(_) => return hasil("Satuan gambar tidak diketahui, jadi skala tetap tidak bisa dipakai. Buka ulang dengan parameter satuan.", true),
+            None => return hasil("skala harus bilangan bulat positif, mis. 50, 100 atau 200 untuk 1:50, 1:100, 1:200.", true),
+        },
+    };
     let sumber = std::path::Path::new(&k.jalur);
     let batang = sumber.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "gambar".into());
     let tujuan = match teks("jalur_keluar") {
@@ -377,12 +385,19 @@ fn cetak_pdf(k: &Keadaan, arg: &Value) -> Value {
         let l = &k.g.lapisan[k.g.objek[i].lapisan];
         if hanya.is_empty() { l.tampil } else { hanya.contains(&l.nama.to_uppercase()) }
     };
-    let opsi = Opsi { kertas, batas: area(arg), warna, etiket };
-    let isi = inti::pdf::buat_dengan(&k.g, tampil, &opsi);
+    let opsi = Opsi { kertas, batas: area(arg), warna, etiket, skala };
+    let pas = inti::pdf::skala_pas(&k.g, &tampil, &opsi).unwrap_or(0.0);
+    let isi = inti::pdf::buat_dengan(&k.g, &tampil, &opsi);
     if let Err(e) = std::fs::write(&tujuan, &isi) {
         return hasil(format!("Tidak dapat menulis {}: {e}", tujuan.display()), true);
     }
-    hasil(format!("PDF tersimpan: {} ({} KB, kertas {}, {}{}).", tujuan.display(), isi.len().div_ceil(1024), kertas.nama(), warna.nama().to_lowercase(), if opsi.etiket.is_some() { ", dengan etiket" } else { "" }), false)
+    let mut t = format!("PDF tersimpan: {} ({} KB, kertas {}, {}{}).", tujuan.display(), isi.len().div_ceil(1024), kertas.nama(), warna.nama().to_lowercase(), if opsi.etiket.is_some() { ", dengan etiket" } else { "" });
+    match skala {
+        Some(n) if (n as f64) < pas * 0.999 => t += &format!("\nPeringatan: pada 1:{n} gambar lebih besar dari kertas (muat utuh di ±1:{}); bagian tepinya terpotong. Pakai kertas lebih besar, skala lebih kecil, atau area.", inti::satuan::angka(pas.ceil(), 0)),
+        Some(n) => t += &format!("\nSkala 1:{n}."),
+        None => {}
+    }
+    hasil(t, false)
 }
 
 /// Render PNG (tiny-skia) seluruh gambar atau satu area.
@@ -555,7 +570,7 @@ fn daftar_alat() -> Value {
         alat("ukur_luas", "Mengukur luas dan keliling poligon dari titik-titik sudut koordinat gambar.", json!({"titik": titik}), &["titik"]),
         alat("luas_tertutup", "Menghitung luas dan keliling semua bentuk tertutup (polyline tertutup, lingkaran, elips) pada satu lapisan, dengan total. Berguna untuk volume RAB.", json!({"lapisan": p("string", "Nama lapisan"), "area": area, "maks": p("integer", "Jumlah baris maksimum (bawaan 200)")}), &["lapisan"]),
         alat("tangkap_gambar", "Merender seluruh gambar atau satu area menjadi PNG agar bisa dilihat, beserta rumus konversi piksel ke koordinat gambar.", json!({"area": area, "lebar": p("integer", "Lebar piksel (bawaan 1600)"), "tinggi": p("integer", "Tinggi piksel (bawaan 1100)"), "latar_gelap": p("boolean", "Latar hitam seperti AutoCAD"), "lapisan": {"type": "array", "items": {"type": "string"}, "description": "Hanya tampilkan lapisan ini (opsional)"}}), &[]),
-        alat("cetak_pdf", "Mengekspor gambar (seluruhnya atau satu area) ke PDF vektor yang dipaskan ke satu halaman kertas, siap dicetak dari pembaca PDF. Bisa hitam-putih/abu-abu dan diberi etiket standar (judul, skala, kertas, tanggal) tanpa kop. Tidak menimpa berkas yang ada kecuali timpa: true.", json!({"jalur_keluar": p("string", "Jalur PDF hasil; bawaan: di samping berkas gambar dengan nama sama"), "kertas": {"type": "string", "enum": ["A4", "A3", "A2"], "description": "Ukuran kertas (bawaan A3)"}, "area": area, "warna": {"type": "string", "enum": ["asli", "hitam_putih", "abu"], "description": "Mode warna (bawaan asli; putih tetap dicetak hitam)"}, "etiket": p("boolean", "Beri kotak etiket di kanan bawah (bawaan true)"), "judul": p("string", "Judul etiket; bawaan nama berkas"), "tanggal": p("string", "Tanggal etiket; bawaan hari ini"), "lapisan": {"type": "array", "items": {"type": "string"}, "description": "Hanya cetak lapisan ini (opsional)"}, "timpa": p("boolean", "Timpa PDF yang sudah ada")}), &[]),
+        alat("cetak_pdf", "Mengekspor gambar (seluruhnya atau satu area) ke PDF vektor satu halaman, dipaskan ke kertas atau pada skala tetap (1:50, 1:100, 1:200), siap dicetak dari pembaca PDF. Bisa hitam-putih/abu-abu dan diberi etiket standar (judul, skala, kertas, tanggal) tanpa kop. Tidak menimpa berkas yang ada kecuali timpa: true.", json!({"jalur_keluar": p("string", "Jalur PDF hasil; bawaan: di samping berkas gambar dengan nama sama"), "kertas": {"type": "string", "enum": ["A4", "A3", "A2"], "description": "Ukuran kertas (bawaan A3)"}, "area": area, "warna": {"type": "string", "enum": ["asli", "hitam_putih", "abu"], "description": "Mode warna (bawaan asli; putih tetap dicetak hitam)"}, "etiket": p("boolean", "Beri kotak etiket di kanan bawah (bawaan true)"), "judul": p("string", "Judul etiket; bawaan nama berkas"), "tanggal": p("string", "Tanggal etiket; bawaan hari ini"), "lapisan": {"type": "array", "items": {"type": "string"}, "description": "Hanya cetak lapisan ini (opsional)"}, "skala": p("integer", "Skala tetap 1:n, mis. 50, 100 atau 200; bawaan dipaskan ke kertas. Bila tidak muat, tepi terpotong dan hasil memberi peringatan."), "timpa": p("boolean", "Timpa PDF yang sudah ada")}), &[]),
     ])
 }
 
@@ -629,5 +644,16 @@ mod uji {
         let h = alat(&mut k, "cari_entitas", &json!({"titik": false}));
         assert!(!h["content"][0]["text"].as_str().unwrap().contains("titik ["));
         assert!(buka(&json!({"jalur": "x.dxf", "satuan": "yard"})).is_err());
+
+        // Cetak skala tetap: gambar 6×8 m muat di A4 pada 1:100, tidak pada 1:20
+        let pdf = std::env::temp_dir().join(format!("telisik-uji-mcp-{}.pdf", std::process::id()));
+        let jp = pdf.to_string_lossy();
+        let h = alat(&mut k, "cetak_pdf", &json!({"jalur_keluar": jp, "kertas": "A4", "skala": 100}));
+        assert!(h["content"][0]["text"].as_str().unwrap().contains("Skala 1:100."), "{h}");
+        let h = alat(&mut k, "cetak_pdf", &json!({"jalur_keluar": jp, "kertas": "A4", "skala": 20, "timpa": true}));
+        assert!(h["content"][0]["text"].as_str().unwrap().contains("Peringatan: pada 1:20"), "{h}");
+        let h = alat(&mut k, "cetak_pdf", &json!({"jalur_keluar": jp, "skala": 0, "timpa": true}));
+        assert_eq!(h["isError"], true);
+        let _ = std::fs::remove_file(&pdf);
     }
 }

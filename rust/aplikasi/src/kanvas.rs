@@ -378,6 +378,8 @@ pub struct Kanvas {
     pub ukuran: Vec2,
     pub pdf_kertas: inti::pdf::Kertas,
     pub pdf_warna: inti::pdf::ModeWarna,
+    /// Skala cetak tetap 1:n; None = dipaskan ke kertas.
+    pub pdf_skala: Option<u32>,
     /// Beri etiket standar (judul, skala, kertas, tanggal) di kanan bawah PDF.
     pub pdf_etiket: bool,
     /// Diulang dengan Enter/Spasi kosong (seperti AutoCAD).
@@ -438,6 +440,7 @@ impl Default for Kanvas {
             ukuran: Vec2::new(800.0, 600.0),
             pdf_kertas: inti::pdf::Kertas::A3,
             pdf_warna: inti::pdf::ModeWarna::Asli,
+            pdf_skala: None,
             pdf_etiket: true,
             perintah_terakhir: None,
             pesan: String::new(),

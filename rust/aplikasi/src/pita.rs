@@ -338,6 +338,13 @@ impl Aplikasi {
                     }
                 });
                 ui.vertical(|ui| {
+                    ui.label(egui::RichText::new("Skala").color(TEKS_LEMAH).size(11.0));
+                    ui.radio_value(&mut self.kanvas.pdf_skala, None, "Pas kertas");
+                    for n in [50, 100, 200] {
+                        ui.radio_value(&mut self.kanvas.pdf_skala, Some(n), format!("1:{n}"));
+                    }
+                });
+                ui.vertical(|ui| {
                     ui.label(egui::RichText::new("Warna").color(TEKS_LEMAH).size(11.0));
                     for mw in pdf::ModeWarna::SEMUA {
                         ui.radio_value(&mut self.kanvas.pdf_warna, mw, mw.nama());

@@ -163,10 +163,18 @@ impl Aplikasi {
         let k = &self.kanvas;
         let batas = tampilan.then(|| k.batas_tampilan());
         let judul = d.jalur.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-        let opsi = pdf::Opsi { kertas: k.pdf_kertas, batas, warna: k.pdf_warna, etiket: k.pdf_etiket.then(|| pdf::Etiket { judul, tanggal: String::new() }) };
-        let isi = pdf::buat_dengan(&d.gambar, |i| k.objek_tampil(d, i), &opsi);
+        let opsi = pdf::Opsi { kertas: k.pdf_kertas, batas, warna: k.pdf_warna, etiket: k.pdf_etiket.then(|| pdf::Etiket { judul, tanggal: String::new() }), skala: k.pdf_skala };
+        let tampil = |i| k.objek_tampil(d, i);
+        let pas = pdf::skala_pas(&d.gambar, tampil, &opsi);
+        let isi = pdf::buat_dengan(&d.gambar, tampil, &opsi);
         if let Err(e) = std::fs::write(&tujuan, isi) {
             self.pesan = Some(("Tidak dapat mengekspor PDF".into(), format!("{}: {e}", tujuan.display())));
+        } else if let Some(n) = opsi.skala {
+            match pas {
+                None => self.pesan = Some(("PDF tersimpan tanpa skala".into(), "Satuan gambar tidak diketahui, jadi gambar dipaskan ke kertas. Pilih satuan di bilah status lalu ekspor lagi.".into())),
+                Some(p) if (n as f64) < p * 0.999 => self.pesan = Some(("PDF tersimpan, tepi terpotong".into(), format!("Pada 1:{n} gambar lebih besar dari kertas {} (muat utuh di ±1:{}). Pakai kertas lebih besar, skala lebih kecil, atau PDF tampilan.", opsi.kertas.nama(), inti::satuan::angka(p.ceil(), 0)))),
+                _ => {}
+            }
         }
     }
 
