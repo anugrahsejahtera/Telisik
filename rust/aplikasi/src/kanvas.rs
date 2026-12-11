@@ -377,6 +377,9 @@ pub struct Kanvas {
     /// Ukuran kanvas pada bingkai terakhir.
     pub ukuran: Vec2,
     pub pdf_kertas: inti::pdf::Kertas,
+    pub pdf_warna: inti::pdf::ModeWarna,
+    /// Beri etiket standar (judul, skala, kertas, tanggal) di kanan bawah PDF.
+    pub pdf_etiket: bool,
     /// Diulang dengan Enter/Spasi kosong (seperti AutoCAD).
     perintah_terakhir: Option<Alat>,
     /// Pesan baris perintah (mis. perintah tidak dikenal).
@@ -434,6 +437,8 @@ impl Default for Kanvas {
             kursor_dunia: None,
             ukuran: Vec2::new(800.0, 600.0),
             pdf_kertas: inti::pdf::Kertas::A3,
+            pdf_warna: inti::pdf::ModeWarna::Asli,
+            pdf_etiket: true,
             perintah_terakhir: None,
             pesan: String::new(),
             jarak_offset: 0.0,

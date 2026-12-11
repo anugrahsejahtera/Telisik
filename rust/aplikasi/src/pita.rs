@@ -337,6 +337,13 @@ impl Aplikasi {
                         ui.radio_value(&mut self.kanvas.pdf_kertas, kt, kt.nama());
                     }
                 });
+                ui.vertical(|ui| {
+                    ui.label(egui::RichText::new("Warna").color(TEKS_LEMAH).size(11.0));
+                    for mw in pdf::ModeWarna::SEMUA {
+                        ui.radio_value(&mut self.kanvas.pdf_warna, mw, mw.nama());
+                    }
+                    ui.checkbox(&mut self.kanvas.pdf_etiket, "Etiket").on_hover_text("Kotak judul, skala, kertas, dan tanggal di kanan bawah (tanpa kop)");
+                });
             }
             Khusus::Properti => {
                 let Some(d) = &self.dimuat else {

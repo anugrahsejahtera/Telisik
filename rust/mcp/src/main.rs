@@ -1,5 +1,6 @@
 //! telisik-mcp (Rust): server MCP TELISIK lewat stdio, port dari versi C++.
-//! Hanya membaca gambar; tidak mengubah berkas apa pun.
+//! Hanya membaca gambar; tidak mengubah berkas gambar. Satu-satunya berkas yang ditulis
+//! adalah PDF baru dari alat `cetak_pdf` (tidak menimpa tanpa `timpa: true`).
 //! Protokol: JSON-RPC 2.0, satu pesan per baris (stdin/stdout).
 
 use std::collections::HashMap;
@@ -262,8 +263,59 @@ fn alat(k: &mut Option<Keadaan>, nama: &str, arg: &Value) -> Value {
             hasil(s + &format!("Jumlah: {n} bentuk | total luas {} | total keliling {}", luas(g, tl), jarak(g, tk)), false)
         }
         "tangkap_gambar" => tangkap(k, arg),
+        "cetak_pdf" => cetak_pdf(k, arg),
         _ => hasil(format!("Alat tidak dikenal: {nama}"), true),
     }
+}
+
+/// Ekspor PDF vektor (sama dengan "PDF tampilan/semua" di aplikasi) ke berkas.
+fn cetak_pdf(k: &Keadaan, arg: &Value) -> Value {
+    use inti::pdf::{Etiket, Kertas, ModeWarna, Opsi};
+    let teks = |n: &str| arg.get(n).and_then(Value::as_str).map(str::trim).unwrap_or("");
+    let kertas = match teks("kertas").to_uppercase().as_str() {
+        "" | "A3" => Kertas::A3,
+        "A4" => Kertas::A4,
+        "A2" => Kertas::A2,
+        x => return hasil(format!("Kertas '{x}' tidak dikenal; pilih A4, A3, atau A2."), true),
+    };
+    let warna = match teks("warna").to_lowercase().replace(['-', ' '], "_").as_str() {
+        "" | "asli" => ModeWarna::Asli,
+        "hitam_putih" | "hitam" => ModeWarna::HitamPutih,
+        "abu" | "abu_abu" => ModeWarna::Abu,
+        x => return hasil(format!("Warna '{x}' tidak dikenal; pilih asli, hitam_putih, atau abu."), true),
+    };
+    let sumber = std::path::Path::new(&k.jalur);
+    let batang = sumber.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "gambar".into());
+    let tujuan = match teks("jalur_keluar") {
+        "" => sumber.with_extension("pdf"),
+        j => std::path::PathBuf::from(j),
+    };
+    if !tujuan.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) {
+        return hasil("jalur_keluar harus berakhiran .pdf", true);
+    }
+    let timpa = arg.get("timpa").and_then(Value::as_bool).unwrap_or(false);
+    if tujuan.exists() && !timpa {
+        return hasil(format!("{} sudah ada. Beri jalur_keluar lain atau timpa: true.", tujuan.display()), true);
+    }
+    let etiket = arg.get("etiket").and_then(Value::as_bool).unwrap_or(true).then(|| Etiket {
+        judul: if teks("judul").is_empty() { batang.clone() } else { teks("judul").to_string() },
+        tanggal: teks("tanggal").to_string(),
+    });
+    let hanya: Vec<String> = arg.get("lapisan").and_then(Value::as_array).map(|v| v.iter().filter_map(|x| x.as_str().map(str::to_uppercase)).collect()).unwrap_or_default();
+    let model: std::collections::HashSet<usize> = k.model().collect();
+    let tampil = |i: usize| {
+        if !model.contains(&i) {
+            return false;
+        }
+        let l = &k.g.lapisan[k.g.objek[i].lapisan];
+        if hanya.is_empty() { l.tampil } else { hanya.contains(&l.nama.to_uppercase()) }
+    };
+    let opsi = Opsi { kertas, batas: area(arg), warna, etiket };
+    let isi = inti::pdf::buat_dengan(&k.g, tampil, &opsi);
+    if let Err(e) = std::fs::write(&tujuan, &isi) {
+        return hasil(format!("Tidak dapat menulis {}: {e}", tujuan.display()), true);
+    }
+    hasil(format!("PDF tersimpan: {} ({} KB, kertas {}, {}{}).", tujuan.display(), isi.len().div_ceil(1024), kertas.nama(), warna.nama().to_lowercase(), if opsi.etiket.is_some() { ", dengan etiket" } else { "" }), false)
 }
 
 /// Render PNG (tiny-skia) seluruh gambar atau satu area.
@@ -436,6 +488,7 @@ fn daftar_alat() -> Value {
         alat("ukur_luas", "Mengukur luas dan keliling poligon dari titik-titik sudut koordinat gambar.", json!({"titik": titik}), &["titik"]),
         alat("luas_tertutup", "Menghitung luas dan keliling semua bentuk tertutup (polyline tertutup, lingkaran, elips) pada satu lapisan, dengan total. Berguna untuk volume RAB.", json!({"lapisan": p("string", "Nama lapisan"), "area": area, "maks": p("integer", "Jumlah baris maksimum (bawaan 200)")}), &["lapisan"]),
         alat("tangkap_gambar", "Merender seluruh gambar atau satu area menjadi PNG agar bisa dilihat, beserta rumus konversi piksel ke koordinat gambar.", json!({"area": area, "lebar": p("integer", "Lebar piksel (bawaan 1600)"), "tinggi": p("integer", "Tinggi piksel (bawaan 1100)"), "latar_gelap": p("boolean", "Latar hitam seperti AutoCAD"), "lapisan": {"type": "array", "items": {"type": "string"}, "description": "Hanya tampilkan lapisan ini (opsional)"}}), &[]),
+        alat("cetak_pdf", "Mengekspor gambar (seluruhnya atau satu area) ke PDF vektor yang dipaskan ke satu halaman kertas, siap dicetak dari pembaca PDF. Bisa hitam-putih/abu-abu dan diberi etiket standar (judul, skala, kertas, tanggal) tanpa kop. Tidak menimpa berkas yang ada kecuali timpa: true.", json!({"jalur_keluar": p("string", "Jalur PDF hasil; bawaan: di samping berkas gambar dengan nama sama"), "kertas": {"type": "string", "enum": ["A4", "A3", "A2"], "description": "Ukuran kertas (bawaan A3)"}, "area": area, "warna": {"type": "string", "enum": ["asli", "hitam_putih", "abu"], "description": "Mode warna (bawaan asli; putih tetap dicetak hitam)"}, "etiket": p("boolean", "Beri kotak etiket di kanan bawah (bawaan true)"), "judul": p("string", "Judul etiket; bawaan nama berkas"), "tanggal": p("string", "Tanggal etiket; bawaan hari ini"), "lapisan": {"type": "array", "items": {"type": "string"}, "description": "Hanya cetak lapisan ini (opsional)"}, "timpa": p("boolean", "Timpa PDF yang sudah ada")}), &[]),
     ])
 }
 
@@ -471,7 +524,7 @@ fn main() {
                     "protocolVersion": versi,
                     "capabilities": {"tools": {}},
                     "serverInfo": {"name": "telisik", "version": env!("CARGO_PKG_VERSION")},
-                    "instructions": "TELISIK membaca gambar DWG/DXF di komputer pengguna. Mulai dengan buka_gambar, lalu gunakan tangkap_gambar untuk melihat, cari_teks/cari_entitas untuk menemukan objek, dan ukur_jarak/ukur_luas/luas_tertutup untuk mengukur. Semua koordinat dalam satuan gambar; hasil ukur juga dikonversi ke meter bila satuan diketahui."
+                    "instructions": "TELISIK membaca gambar DWG/DXF di komputer pengguna. Mulai dengan buka_gambar, lalu gunakan tangkap_gambar untuk melihat, cari_teks/cari_entitas untuk menemukan objek, ukur_jarak/ukur_luas/luas_tertutup untuk mengukur, dan cetak_pdf untuk membuat PDF siap cetak. Semua koordinat dalam satuan gambar; hasil ukur juga dikonversi ke meter bila satuan diketahui."
                 })));
             }
             _ if id.is_none() => {} // notifikasi tidak dibalas

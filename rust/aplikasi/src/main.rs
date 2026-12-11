@@ -162,7 +162,9 @@ impl Aplikasi {
         let Some(tujuan) = dialog.save_file() else { return };
         let k = &self.kanvas;
         let batas = tampilan.then(|| k.batas_tampilan());
-        let isi = pdf::buat(&d.gambar, |i| k.objek_tampil(d, i), k.pdf_kertas, batas);
+        let judul = d.jalur.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        let opsi = pdf::Opsi { kertas: k.pdf_kertas, batas, warna: k.pdf_warna, etiket: k.pdf_etiket.then(|| pdf::Etiket { judul, tanggal: String::new() }) };
+        let isi = pdf::buat_dengan(&d.gambar, |i| k.objek_tampil(d, i), &opsi);
         if let Err(e) = std::fs::write(&tujuan, isi) {
             self.pesan = Some(("Tidak dapat mengekspor PDF".into(), format!("{}: {e}", tujuan.display())));
         }
